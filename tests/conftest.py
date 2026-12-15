@@ -1,5 +1,6 @@
 import gzip
 import shutil
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -18,3 +19,16 @@ def lanl_raw(tmp_path: Path) -> tuple[Path, Path]:
             shutil.copyfileobj(src, gz)
         out.append(dst)
     return out[0], out[1]
+
+
+@pytest.fixture
+def otrf_raw(tmp_path: Path) -> Path:
+    """A raw OTRF folder holding the synthetic dataset, with its events zipped."""
+    src = FIXTURES / "otrf" / "SDWIN-000000000001"
+    dst = tmp_path / "raw_otrf" / src.name
+    dst.mkdir(parents=True)
+    shutil.copy(src / "metadata.yaml", dst / "metadata.yaml")
+    with zipfile.ZipFile(dst / "synthetic.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.write(src / "events.json", arcname="synthetic_2020-09-21.json")
+        zf.writestr("readme.txt", "not json, must be skipped")
+    return dst.parent

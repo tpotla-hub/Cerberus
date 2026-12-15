@@ -5,6 +5,7 @@ description = "SOC alert triage pipeline with an LLM agent and a human approval 
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "certifi>=2026.11.20",
     "duckdb>=1.1",
     "pandas>=2.2",
     "pyarrow>=17",
