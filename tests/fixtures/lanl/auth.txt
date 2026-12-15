@@ -1,0 +1,14 @@
+1,C625$@DOM1,C625$@DOM1,C625,C625,Negotiate,Batch,LogOn,Success
+10,U66@DOM1,U66@DOM1,C17693,C1003,Kerberos,Network,LogOn,Success
+20,U66@DOM1,?,C17693,?,?,?,TGS,Fail
+30,U99@DOM1,U99@DOM1,C500,C501,NTLM,Network,LogOn,Success
+40,?,?,C1,C2,?,?,LogOff,Success
+50,U66@DOM1,C999$@DOM1,C17693,C1003,Kerberos,Network,LogOn,Success
+259300,U66@DOM1,U66@DOM1,C17693,C1003,Kerberos,Network,LogOn,Success
+259300,U66@DOM1,U66@DOM1,C17693,C1003,Kerberos,Network,LogOn,Success
+259300,U66@DOM1,U66@DOM1,C17693,C999,Kerberos,Network,LogOn,Success
+259301,U66@DOM1,U66@DOM1,C17693,C1003,Kerberos,Network,LogOn,Success
+259300,U66@DOM1,U66@DOM1,C17694,C1003,Kerberos,Network,LogOn,Success
+345650,U66@DOM1,U66@DOM1,C17693,C305,Kerberos,Network,LogOn,Success
+518400,U66@DOM1,U66@DOM1,C17693,C305,Kerberos,Network,LogOn,Success
+600000,U66@DOM1,U66@DOM1,C17693,C305,Kerberos,Network,LogOn,Success
