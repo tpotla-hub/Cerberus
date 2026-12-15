@@ -1,0 +1,13 @@
+# Cerberus default configuration. Paths are relative to the repo root.
+
+[paths]
+raw_lanl = "data/raw/lanl"
+raw_otrf = "data/raw/otrf"
+processed_lanl = "data/processed/lanl"
+processed_otrf = "data/processed/otrf"
+
+[lanl]
+seed = 20261215            # fixed seed for the user sample
+user_sample_rate = 0.05    # share of non-red-team user accounts kept
+baseline_days = 7          # days before the first red-team day
+block_size_mb = 64         # streaming CSV block size
