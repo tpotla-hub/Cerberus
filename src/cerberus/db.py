@@ -13,6 +13,11 @@ def parquet_glob(directory: Path) -> str:
     return str(directory / "**" / "*.parquet")
 
 
+def sql_literal(text: str) -> str:
+    """Quote a string as a SQL literal, for statements that can't take parameters (views)."""
+    return "'" + text.replace("'", "''") + "'"
+
+
 def load_events_table(
     con: duckdb.DuckDBPyConnection, parquet_dirs: list[Path]
 ) -> duckdb.DuckDBPyConnection:

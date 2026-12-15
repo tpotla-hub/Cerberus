@@ -47,7 +47,7 @@ def test_duckdb_table_matches_arrow_schema():
     table = conform(pa.Table.from_pylist([_row()]))
     con.register("batch", table)
     con.execute("INSERT INTO events SELECT * FROM batch")
-    assert con.execute("SELECT count(*) FROM events").fetchone()[0] == 1
+    assert con.execute("SELECT count(*) FROM events").fetchall()[0][0] == 1
 
 
 def test_conform_reorders_and_rejects_missing_columns():
@@ -70,3 +70,10 @@ def test_default_config_loads():
     assert 0 < s.lanl.user_sample_rate < 1
     assert s.lanl.baseline_days == 7
     assert s.paths.processed_lanl.is_absolute()
+
+
+def test_sql_literal_escapes_quotes():
+    from cerberus.db import sql_literal
+
+    assert sql_literal("a'b") == "'a''b'"
+    assert duckdb.sql(f"SELECT {sql_literal(chr(39) + 'x')}").fetchall()[0][0] == "'x"
