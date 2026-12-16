@@ -16,3 +16,6 @@ __pycache__/
 
 # Notebooks
 .ipynb_checkpoints/
+
+# macOS
+.DS_Store
