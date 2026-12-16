@@ -1,2 +1,7 @@
+# Local dev model for the triage agent: llama3.2:3b with a 16k context (Ollama defaults to 4k,
+# which a six-tool loop overflows) and greedy decoding so reruns are repeatable.
+#   ollama create cerberus-llama3.2-3b -f config/ollama/cerberus-llama3.2-3b.Modelfile
 FROM llama3.2:3b
 PARAMETER num_ctx 16384
+PARAMETER temperature 0
+PARAMETER seed 20261216
