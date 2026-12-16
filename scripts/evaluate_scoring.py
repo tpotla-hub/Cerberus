@@ -46,6 +46,9 @@ def _header(run: ScoringRun, settings: Settings) -> None:
             f"Event users    from event {o.get('event', 0):,}, recovered by process GUID "
             f"{o.get('process_guid', 0):,}, still none {o.get('none', 0):,} (left out)"
         )
+    if settings.features.drop_machine_accounts:
+        ev, win = run.machine_dropped
+        print(f"Machine accts  dropped {win:,} windows / {ev:,} events (user ending in '$')")
     src = w["baseline_source"].value_counts().to_dict()
     print(
         f"Baselines      per-user {src.get('user', 0):,} windows, "

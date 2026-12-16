@@ -21,6 +21,7 @@ CFG = FeatureConfig(
     off_hours_end=7,
     rare_process_max_users=1,
     rare_event_type_share=0.2,
+    drop_machine_accounts=True,
 )
 ALL = Periods(fit_end=FIT_ALL)
 
@@ -196,3 +197,34 @@ def test_lanl_periods_need_two_post_baseline_days():
 def test_otrf_periods_fit_everything():
     con = events_db([event(source="otrf", dataset_id="X")])
     assert periods_for(con, "otrf", baseline_days=7).split_of(datetime(2020, 1, 1)) == "all"
+
+
+def test_machine_accounts_are_dropped_and_counted():
+    from cerberus.features.windows import machine_account_drop
+
+    rows = [
+        event(t=1, source="otrf", dataset_id="S1", user="WORKSTATION5$@THESHIRE"),
+        event(t=2, source="otrf", dataset_id="S1", user="WORKSTATION5$@THESHIRE"),
+        event(t=H + 1, source="otrf", dataset_id="S1", user="MORDORDC$@THESHIRE"),
+        event(t=3, source="otrf", dataset_id="S1", user="SYSTEM@NT AUTHORITY"),  # kept
+        event(t=4, source="otrf", dataset_id="S1", user="pg$x@THESHIRE"),  # '$' not at end
+    ]
+    con = events_db(rows)
+    df = build_windows(con, "otrf", CFG, ALL)
+    assert set(df["user"]) == {"SYSTEM@NT AUTHORITY", "pg$x@THESHIRE"}
+    assert machine_account_drop(con, "otrf", CFG) == (3, 2)
+
+    keep = CFG.model_copy(update={"drop_machine_accounts": False})
+    assert len(build_windows(con, "otrf", keep, ALL)) == 4
+    assert machine_account_drop(con, "otrf", keep) == (0, 0)
+
+
+def test_machine_accounts_do_not_count_toward_process_rarity():
+    rows = [
+        event(t=1, user="A@D", process="tool.exe"),
+        event(t=2, user="B@D", process="tool.exe"),
+        event(t=3, user="C1$@D", process="tool.exe"),  # dropped: tool.exe has 2 users, not 3
+    ]
+    cfg = CFG.model_copy(update={"rare_process_max_users": 2})
+    df = build_windows(events_db(rows), "lanl", cfg, ALL)
+    assert set(df["n_rare_processes"]) == {1}

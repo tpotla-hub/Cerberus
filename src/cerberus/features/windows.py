@@ -27,6 +27,8 @@ from cerberus.config import FeatureConfig
 from cerberus.features.users import resolve_users
 
 SECONDS_PER_DAY = 86_400
+# Machine accounts: the account name (before '@') ends in '$', as in the LANL loader.
+MACHINE_ACCOUNT_SQL = "split_part(user, '@', 1) LIKE '%$'"
 FIT_ALL = datetime(9999, 1, 1)
 
 # Feature name -> kind. 'count' features are log1p-scaled before modeling; 'ratio' are in [0, 1].
@@ -119,6 +121,10 @@ def _off_hours_expr(cfg: FeatureConfig) -> str:
     return f"(hour(timestamp) >= {start} AND hour(timestamp) < {end})"
 
 
+def _machine_filter(cfg: FeatureConfig) -> str:
+    return f" AND NOT ({MACHINE_ACCOUNT_SQL})" if cfg.drop_machine_accounts else ""
+
+
 def _features_sql(cfg: FeatureConfig) -> str:
     ws_us = cfg.window_seconds * 1_000_000
     logon = {cat: f"count(*) FILTER (WHERE logon_cat = '{cat}')" for cat in LOGON_CATEGORIES}
@@ -128,7 +134,7 @@ WITH ev AS (
         make_timestamp((epoch_us(timestamp) // {ws_us}) * {ws_us}) AS window_start,
         timestamp < $fit_end AND NOT coalesce(label, false) AS in_fit
     FROM events_resolved
-    WHERE source = $source AND user IS NOT NULL
+    WHERE source = $source AND user IS NOT NULL{_machine_filter(cfg)}
 ),
 fit AS (SELECT * FROM ev WHERE in_fit),
 proc_users AS (
@@ -229,6 +235,30 @@ def periods_for(con: duckdb.DuckDBPyConnection, source: str, baseline_days: int)
         first_day=first,
         last_day=last,
     )
+
+
+def machine_account_drop(
+    con: duckdb.DuckDBPyConnection, source: str, cfg: FeatureConfig
+) -> tuple[int, int]:
+    """(events, windows) that dropping machine accounts removes; (0, 0) when it is off.
+
+    Counts events with a resolved user (after the GUID backfill), so the numbers are
+    what the windows lose.
+    """
+    if not cfg.drop_machine_accounts:
+        return 0, 0
+    resolve_users(con)
+    ws_us = cfg.window_seconds * 1_000_000
+    events, windows = con.execute(
+        f"""
+        SELECT count(*),
+               count(DISTINCT (dataset_id, user, epoch_us(timestamp) // {ws_us}))
+        FROM events_resolved
+        WHERE source = $source AND user IS NOT NULL AND {MACHINE_ACCOUNT_SQL}
+        """,
+        {"source": source},
+    ).fetchall()[0]
+    return int(events), int(windows)
 
 
 def build_windows(

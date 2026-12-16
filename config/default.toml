@@ -19,6 +19,7 @@ off_hours_start = 19         # off hours are [start, 24) and [0, end), by event 
 off_hours_end = 7
 rare_process_max_users = 2   # a process used by at most this many users in the fit set is rare
 rare_event_type_share = 0.001  # an event type below this share of fit-set events is rare
+drop_machine_accounts = true   # leave out users whose account name ends in '$' (approved 2026-12-16)
 
 [baseline]
 min_windows = 5              # fewer fit windows than this -> global baseline, flagged

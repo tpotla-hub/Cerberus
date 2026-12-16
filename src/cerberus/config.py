@@ -36,6 +36,7 @@ class FeatureConfig(BaseModel):
     off_hours_end: int = Field(ge=0, le=24)
     rare_process_max_users: int = Field(ge=0)
     rare_event_type_share: float = Field(ge=0.0, le=1.0)
+    drop_machine_accounts: bool = True
 
 
 class BaselineConfig(BaseModel):

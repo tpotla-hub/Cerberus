@@ -20,7 +20,7 @@ import pandas as pd
 from cerberus.config import Settings
 from cerberus.features.baselines import fit_baselines, score_baselines
 from cerberus.features.users import resolution_counts
-from cerberus.features.windows import Periods, build_windows, periods_for
+from cerberus.features.windows import Periods, build_windows, machine_account_drop, periods_for
 from cerberus.scoring.alerts import build_alerts, write_results
 from cerberus.scoring.combine import (
     AtThreshold,
@@ -60,6 +60,7 @@ class ScoringRun:
     n_fit: int
     periods: Periods
     user_origin: dict[str, int]
+    machine_dropped: tuple[int, int] = (0, 0)  # (events, windows)
     split_labeled: dict[str, int] = field(default_factory=dict)
     # LANL: per variant, (validation result at its own threshold, test result at it)
     variants: dict[str, tuple[AtThreshold, AtThreshold]] = field(default_factory=dict)
@@ -105,6 +106,7 @@ def run_scoring(
     if windows.empty:
         raise ValueError(f"no {source} windows to score")
     origin = resolution_counts(con).get(source, {})
+    dropped = machine_account_drop(con, source, settings.features)
 
     run_kw: dict = {}
     if source == "lanl":
@@ -158,5 +160,6 @@ def run_scoring(
         n_fit=int(fit_mask.sum()),
         periods=periods,
         user_origin=origin,
+        machine_dropped=dropped,
         **run_kw,
     )
