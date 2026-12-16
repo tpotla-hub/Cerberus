@@ -104,6 +104,14 @@ def table_ddl(model: type[BaseModel], table: str, primary_key: str | None = None
     )
 
 
+def insert_sql(model: type[BaseModel], table: str, replace: bool = False) -> str:
+    """A parameterized INSERT of every model field, with quoted column names."""
+    cols = list(model.model_fields)
+    verb = "INSERT OR REPLACE" if replace else "INSERT"
+    names = ", ".join(f'"{c}"' for c in cols)
+    return f"{verb} INTO {table} ({names}) VALUES ({', '.join('?' * len(cols))})"
+
+
 def conform_to(table: pa.Table, model: type[BaseModel]) -> pa.Table:
     """Select a model's columns in order and cast them to its Arrow schema."""
     cols = list(model.model_fields)
