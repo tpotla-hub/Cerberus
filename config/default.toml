@@ -6,6 +6,8 @@ raw_otrf = "data/raw/otrf"
 processed_lanl = "data/processed/lanl"
 processed_otrf = "data/processed/otrf"
 database = "data/cerberus.duckdb"
+attack = "data/attack"             # MITRE ATT&CK STIX bundle (scripts/download_attack.py)
+llm_cache = "data/cache/llm"        # LLM responses cached on disk
 
 [lanl]
 seed = 20261215            # fixed seed for the user sample
@@ -46,3 +48,35 @@ max_gap_windows = 1                         # alerts at most this many windows a
 per_user_baselines = true
 [sources.otrf]
 per_user_baselines = false                  # approved 2026-12-16: OTRF uses the global baseline only
+
+[llm]
+backend = "ollama"                  # ollama (local, free, default) | anthropic (needs CERBERUS_ALLOW_API=1)
+model = "cerberus-llama3.2-3b"      # Ollama alias of llama3.2:3b with a 16k context (config/ollama/)
+ollama_url = "http://localhost:11434"
+ollama_context_tokens = 16384       # a prompt this close to the context is treated as an error
+max_tokens = 4096                   # per LLM call
+effort = "low"                      # anthropic backend only: output_config.effort
+run_budget_usd = 1.0                # hard stop for one run's estimated spend
+timeout_s = 600
+# Env overrides: CERBERUS_LLM_BACKEND, CERBERUS_LLM_MODEL. The API key is read from the environment only.
+
+[llm.prices]                        # USD per 1M tokens, Anthropic docs checked 2026-12-16
+"claude-haiku-5-5" = { input = 0.10, output = 0.50 }
+"claude-sonnet-5-5" = { input = 2.00, output = 10.00 }
+
+[agent]
+max_tool_calls = 6                  # then the model must submit a verdict
+card_events = 10                    # events shown up front in the incident card
+
+[policy]
+confidence_threshold = 0.9          # benign confidence needed to auto-close
+risk_ceiling = 0.99                 # anomaly score at or above this is never auto-closed
+shadow_mode = true                  # approved 2026-12-16: label "would auto-close", still queue
+audit_rate = 0.05                   # share of would-auto-close incidents still sent to the queue
+audit_seed = 20261217
+privileged_users = ["system", "local service", "network service", "administrator", "krbtgt"]
+privileged_patterns = ["admin", "svc", "service"]   # substrings of the account name
+watch_list = []                     # extra accounts that always get a person
+
+[eval]
+seed = 20261218                     # fixed sample of incidents for evaluate_agent.py

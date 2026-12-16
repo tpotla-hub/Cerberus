@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import tomllib
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -17,6 +19,8 @@ class Paths(BaseModel):
     processed_lanl: Path
     processed_otrf: Path
     database: Path
+    attack: Path
+    llm_cache: Path
 
     def resolved(self, root: Path) -> Paths:
         """Return a copy with relative paths anchored at ``root``."""
@@ -67,6 +71,52 @@ class SourceConfig(BaseModel):
     per_user_baselines: bool
 
 
+class Price(BaseModel):
+    input: float = Field(ge=0)  # USD per 1M input tokens
+    output: float = Field(ge=0)  # USD per 1M output tokens
+
+
+class LLMConfig(BaseModel):
+    backend: Literal["ollama", "anthropic"]
+    model: str
+    ollama_url: str
+    ollama_context_tokens: int = Field(gt=0)
+    max_tokens: int = Field(gt=0)
+    effort: str
+    run_budget_usd: float = Field(ge=0)
+    timeout_s: float = Field(gt=0)
+    prices: dict[str, Price]
+
+    def with_env(self, env: Mapping[str, str]) -> LLMConfig:
+        """Apply the CERBERUS_LLM_BACKEND / CERBERUS_LLM_MODEL overrides."""
+        update = {}
+        if env.get("CERBERUS_LLM_BACKEND"):
+            update["backend"] = env["CERBERUS_LLM_BACKEND"]
+        if env.get("CERBERUS_LLM_MODEL"):
+            update["model"] = env["CERBERUS_LLM_MODEL"]
+        return LLMConfig.model_validate({**self.model_dump(), **update})
+
+
+class AgentConfig(BaseModel):
+    max_tool_calls: int = Field(ge=0)
+    card_events: int = Field(ge=0)
+
+
+class PolicyConfig(BaseModel):
+    confidence_threshold: float = Field(ge=0.0, le=1.0)
+    risk_ceiling: float = Field(ge=0.0, le=1.0)
+    shadow_mode: bool = True
+    audit_rate: float = Field(ge=0.0, le=1.0)
+    audit_seed: int
+    privileged_users: list[str] = []
+    privileged_patterns: list[str] = []
+    watch_list: list[str] = []
+
+
+class EvalConfig(BaseModel):
+    seed: int
+
+
 class Settings(BaseModel):
     paths: Paths
     lanl: LanlConfig
@@ -75,6 +125,10 @@ class Settings(BaseModel):
     iforest: IForestConfig
     scoring: ScoringConfig
     sources: dict[str, SourceConfig]
+    llm: LLMConfig
+    agent: AgentConfig
+    policy: PolicyConfig
+    eval: EvalConfig
 
 
 def load_settings(path: Path = DEFAULT_CONFIG, root: Path = REPO_ROOT) -> Settings:
