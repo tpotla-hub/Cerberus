@@ -203,3 +203,23 @@ def run_scoring(
         machine_dropped=dropped,
         **run_kw,
     )
+
+
+def dataset_best_ranks(windows: pd.DataFrame) -> dict[str, tuple[int, int, float]]:
+    """Per dataset: (rank, n, percentile) of its highest-scoring window among all windows.
+
+    Rank 1 is the highest anomaly score (ties share the best rank). Percentile is the
+    share of all windows scoring at or below that window, so 0.95 means top 5%.
+    """
+    scores = windows["anomaly_score"].to_numpy()
+    n = len(scores)
+    ranks = windows["anomaly_score"].rank(ascending=False, method="min").astype(int)
+    out = {}
+    for ds, idx in windows.groupby("dataset_id").groups.items():
+        best = windows.loc[idx, "anomaly_score"].idxmax()
+        out[str(ds)] = (
+            int(ranks[best]),
+            n,
+            float((scores <= scores[windows.index.get_loc(best)]).mean()),
+        )
+    return out

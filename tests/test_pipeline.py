@@ -141,3 +141,21 @@ def test_lanl_report_runs_on_the_synthetic_slice(capsys):
     out = capsys.readouterr().out
     assert "combined | no_shares" in out and "val prec" in out
     assert "Red-team events per split" in out
+
+
+def test_dataset_best_ranks():
+    import pandas as pd
+
+    from cerberus.scoring.pipeline import dataset_best_ranks
+
+    w = pd.DataFrame(
+        {
+            "dataset_id": ["A", "A", "B", "C", "C"],
+            "anomaly_score": [0.2, 0.9, 0.5, 0.5, 0.1],
+        },
+        index=[10, 11, 12, 13, 14],  # non-default index on purpose
+    )
+    got = dataset_best_ranks(w)
+    assert got["A"] == (1, 5, 1.0)
+    assert got["B"] == (2, 5, 0.8)  # tie with C: both rank 2, 4 of 5 at or below
+    assert got["C"] == (2, 5, 0.8)

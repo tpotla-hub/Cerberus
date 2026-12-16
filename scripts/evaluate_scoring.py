@@ -18,7 +18,12 @@ from cerberus.config import Settings, load_settings
 from cerberus.db import create_events_view
 from cerberus.ingest.otrf import parse_metadata
 from cerberus.ingest.otrf_datasets import DATASETS
-from cerberus.scoring.pipeline import ScoringRun, SplitImbalanceError, run_scoring
+from cerberus.scoring.pipeline import (
+    ScoringRun,
+    SplitImbalanceError,
+    dataset_best_ranks,
+    run_scoring,
+)
 
 COVERAGE_NOTE = """\
 NOTE: OTRF results are a COVERAGE CHECK, not detection performance.
@@ -74,17 +79,30 @@ def report_otrf(run: ScoringRun, settings: Settings, raw_otrf: Path) -> None:
 
     per_ds = run.windows.groupby("dataset_id").size()
     alerts_ds = run.alerts.groupby("dataset_id").size()
+    ranks = dataset_best_ranks(run.windows)
     print("Per-dataset coverage (combined score) [coverage check]")
     print(
-        f"  {'dataset':<19} {'tactic':<18} {'techniques':<11} {'windows':>7} {'alerts':>6}  "
-        f"covered  title"
+        f"  best rank = rank of the dataset's top window among all {n_win} windows (1 = highest),"
+    )
+    print(
+        "  pct = share of windows scoring at or below it; alerts need the top "
+        f"{1 - sc.otrf_alert_quantile:.0%}"
+    )
+    print(
+        f"  {'dataset':<19} {'tactic':<18} {'techniques':<11} {'windows':>7} {'alerts':>6} "
+        f"{'best rank':>10} {'pct':>6}  covered  title"
     )
     for ds, tactic in DATASETS.items():
         meta = parse_metadata(raw_otrf / ds / "metadata.yaml")
         n_w, n_a = int(per_ds.get(ds, 0)), int(alerts_ds.get(ds, 0))
+        if ds in ranks:
+            rank, n, pct = ranks[ds]
+            rank_s, pct_s = f"{rank}/{n}", f"{pct:.1%}"
+        else:
+            rank_s, pct_s = "-", "-"
         print(
-            f"  {ds:<19} {tactic:<18} {','.join(meta.technique_ids):<11} {n_w:>7} {n_a:>6}  "
-            f"{'yes' if n_a else 'no':<7}  {meta.title}"
+            f"  {ds:<19} {tactic:<18} {','.join(meta.technique_ids):<11} {n_w:>7} {n_a:>6} "
+            f"{rank_s:>10} {pct_s:>6}  {'yes' if n_a else 'no':<7}  {meta.title}"
         )
 
     print("\nDatasets covered per scoring variant (same top-share rule) [coverage check]")
