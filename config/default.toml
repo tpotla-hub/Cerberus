@@ -5,9 +5,42 @@ raw_lanl = "data/raw/lanl"
 raw_otrf = "data/raw/otrf"
 processed_lanl = "data/processed/lanl"
 processed_otrf = "data/processed/otrf"
+database = "data/cerberus.duckdb"
 
 [lanl]
 seed = 20261215            # fixed seed for the user sample
 user_sample_rate = 0.05    # share of non-red-team user accounts kept
 baseline_days = 7          # days before the first red-team day
 block_size_mb = 64         # streaming CSV block size
+
+[features]
+window_seconds = 3600        # tumbling window length
+off_hours_start = 19         # off hours are [start, 24) and [0, end), by event hour
+off_hours_end = 7
+rare_process_max_users = 2   # a process used by at most this many users in the fit set is rare
+rare_event_type_share = 0.001  # an event type below this share of fit-set events is rare
+
+[baseline]
+min_windows = 5              # fewer fit windows than this -> global baseline, flagged
+top_k = 3                    # baseline score = mean of the k largest positive z-scores
+z_clip = 10.0
+min_scale_count = 0.25       # floor on the spread of log1p(count) features
+min_scale_ratio = 0.05       # floor on the spread of ratio features
+top_feature_z = 2.0          # z needed to name a feature in top_features
+
+[iforest]
+seed = 20261216
+n_estimators = 200
+
+[scoring]
+target_recall = 0.95
+weight_grid = [0.0, 0.25, 0.5, 0.75, 1.0]   # w in anomaly = w*baseline_pct + (1-w)*iforest_pct
+default_weight = 0.5                        # used where there are no labels to tune w (OTRF)
+otrf_alert_quantile = 0.90                  # OTRF: alert on the top 10% of windows
+min_split_share = 0.20                      # stop if a LANL split holds less than this share of red-team events
+max_gap_windows = 1                         # alerts at most this many windows apart join one incident
+
+[sources.lanl]
+per_user_baselines = true
+[sources.otrf]
+per_user_baselines = false                  # approved 2026-12-16: OTRF uses the global baseline only

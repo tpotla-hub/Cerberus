@@ -50,11 +50,15 @@ LABEL_COLUMNS: tuple[str, ...] = ("label", "technique_ids")
 _ARROW_TYPES: dict[type, pa.DataType] = {
     str: pa.string(),
     bool: pa.bool_(),
+    int: pa.int64(),
+    float: pa.float64(),
     datetime: pa.timestamp("us"),
 }
 _DUCKDB_TYPES: dict[type, str] = {
     str: "VARCHAR",
     bool: "BOOLEAN",
+    int: "BIGINT",
+    float: "DOUBLE",
     datetime: "TIMESTAMP",
 }
 
@@ -67,9 +71,9 @@ def _unwrap(annotation: object) -> tuple[object, bool]:
     return annotation, False
 
 
-def _column_types() -> list[tuple[str, pa.DataType, str, bool]]:
+def _column_types(model: type[BaseModel]) -> list[tuple[str, pa.DataType, str, bool]]:
     out = []
-    for name, field in Event.model_fields.items():
+    for name, field in model.model_fields.items():
         inner, nullable = _unwrap(field.annotation)
         if typing.get_origin(inner) is list:
             (item,) = typing.get_args(inner)
@@ -80,29 +84,43 @@ def _column_types() -> list[tuple[str, pa.DataType, str, bool]]:
     return out
 
 
-COLUMNS: tuple[str, ...] = tuple(Event.model_fields)
-
-ARROW_SCHEMA: pa.Schema = pa.schema(
-    [pa.field(name, arrow_t, nullable=nullable) for name, arrow_t, _, nullable in _column_types()]
-)
-
-EVENTS_DDL: str = (
-    "CREATE TABLE IF NOT EXISTS events (\n"
-    + ",\n".join(
-        f"    {name} {duck_t}{'' if nullable else ' NOT NULL'}"
-        + (" PRIMARY KEY" if name == "event_id" else "")
-        for name, _, duck_t, nullable in _column_types()
+def arrow_schema(model: type[BaseModel]) -> pa.Schema:
+    """The Arrow schema matching a Pydantic model's fields, in order."""
+    return pa.schema(
+        [pa.field(n, arrow_t, nullable=null) for n, arrow_t, _, null in _column_types(model)]
     )
-    + "\n)"
-)
+
+
+def table_ddl(model: type[BaseModel], table: str, primary_key: str | None = None) -> str:
+    """``CREATE TABLE IF NOT EXISTS`` for a Pydantic model's fields."""
+    return (
+        f"CREATE TABLE IF NOT EXISTS {table} (\n"
+        + ",\n".join(
+            f"    {name} {duck_t}{'' if nullable else ' NOT NULL'}"
+            + (" PRIMARY KEY" if name == primary_key else "")
+            for name, _, duck_t, nullable in _column_types(model)
+        )
+        + "\n)"
+    )
+
+
+def conform_to(table: pa.Table, model: type[BaseModel]) -> pa.Table:
+    """Select a model's columns in order and cast them to its Arrow schema."""
+    cols = list(model.model_fields)
+    missing = set(cols) - set(table.column_names)
+    if missing:
+        raise ValueError(f"table is missing schema columns: {sorted(missing)}")
+    return table.select(cols).cast(arrow_schema(model))
+
+
+COLUMNS: tuple[str, ...] = tuple(Event.model_fields)
+ARROW_SCHEMA: pa.Schema = arrow_schema(Event)
+EVENTS_DDL: str = table_ddl(Event, "events", primary_key="event_id")
 
 
 def conform(table: pa.Table) -> pa.Table:
-    """Select the schema columns in order and cast them to ``ARROW_SCHEMA``."""
-    missing = set(COLUMNS) - set(table.column_names)
-    if missing:
-        raise ValueError(f"table is missing schema columns: {sorted(missing)}")
-    return table.select(list(COLUMNS)).cast(ARROW_SCHEMA)
+    """Select the events columns in order and cast them to ``ARROW_SCHEMA``."""
+    return conform_to(table, Event)
 
 
 def validate_rows(table: pa.Table, limit: int = 50) -> None:
