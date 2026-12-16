@@ -31,3 +31,26 @@ def load_events_table(
                 [parquet_glob(d)],
             )
     return con
+
+
+def create_events_view(con: duckdb.DuckDBPyConnection, parquet_dirs: list[Path]) -> int:
+    """Expose the Parquet folders as a temp ``events`` view (schema columns only).
+
+    Returns how many folders held data. With none, the view is an empty ``events`` table.
+    """
+    cols = ", ".join(COLUMNS)
+    globs = [
+        sql_literal(parquet_glob(d))
+        for d in parquet_dirs
+        if d.exists() and any(d.rglob("*.parquet"))
+    ]
+    if globs:
+        con.execute(
+            f"CREATE OR REPLACE TEMP VIEW events AS SELECT {cols} "
+            f"FROM read_parquet([{', '.join(globs)}], hive_partitioning=false, union_by_name=true)"
+        )
+    else:
+        con.execute(
+            EVENTS_DDL.replace("CREATE TABLE IF NOT EXISTS", "CREATE OR REPLACE TEMP TABLE")
+        )
+    return len(globs)

@@ -39,3 +39,18 @@ def test_summary_on_fixture_outputs(lanl_raw, otrf_raw, tmp_path, capsys):
 def test_summary_with_no_data(tmp_path):
     s = data_summary.summarize(tmp_path / "a", tmp_path / "b", tmp_path / "rt.gz")
     assert s == {"rows_per_source": {}}
+
+
+def test_events_view_over_parquet_and_empty(lanl_raw, otrf_raw, tmp_path):
+    from cerberus.db import create_events_view
+
+    auth, redteam = lanl_raw
+    ingest_lanl(auth, redteam, tmp_path / "l", seed=7, user_sample_rate=0.0, baseline_days=7)
+    ingest_otrf(otrf_raw, tmp_path / "o", ["SDWIN-000000000001"])
+    con = duckdb.connect()
+    assert create_events_view(con, [tmp_path / "l", tmp_path / "o"]) == 2
+    assert con.execute("SELECT count(*) FROM events").fetchall()[0][0] == 15
+
+    empty = duckdb.connect()
+    assert create_events_view(empty, [tmp_path / "missing"]) == 0
+    assert empty.execute("SELECT count(*) FROM events").fetchall()[0][0] == 0
