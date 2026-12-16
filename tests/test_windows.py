@@ -228,3 +228,28 @@ def test_machine_accounts_do_not_count_toward_process_rarity():
     cfg = CFG.model_copy(update={"rare_process_max_users": 2})
     df = build_windows(events_db(rows), "lanl", cfg, ALL)
     assert set(df["n_rare_processes"]) == {1}
+
+
+def test_logon_shares_and_new_destination_share():
+    from cerberus.features.windows import FEATURE_SETS, SHARE_FEATURES
+
+    rows = [
+        event(t=1, logon_type="Network", dst_host="C2"),
+        event(t=2, logon_type="3", dst_host="C2"),
+        event(t=3, logon_type="Interactive", dst_host="C3"),
+        event(t=4, logon_type=None, dst_host="C4"),  # no logon type: not in the denominator
+        event(t=H + 1, logon_type=None, dst_host="C2"),  # second window: C2 seen, C9 new
+        event(t=H + 2, logon_type=None, dst_host="C9"),
+    ]
+    df = _windows(rows)
+    w = _one(df, start=0)
+    assert w.share_logon_network == pytest.approx(2 / 3)
+    assert w.share_logon_interactive == pytest.approx(1 / 3)
+    assert w.share_logon_remote_interactive == 0.0
+    assert w.new_dst_share == 1.0  # C2, C3, C4 all new
+    later = _one(df, start=H)
+    assert later.new_dst_share == 0.5
+    assert later.share_logon_network == 0.0  # no logon-typed events: 0, not NaN
+    assert set(SHARE_FEATURES) <= set(FEATURES)
+    assert set(FEATURE_SETS["all"]) - set(FEATURE_SETS["no_shares"]) == set(SHARE_FEATURES)
+    assert "n_logon_network" in FEATURE_SETS["no_shares"]  # volume features stay

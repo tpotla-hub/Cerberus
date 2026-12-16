@@ -37,6 +37,7 @@ n_estimators = 200
 target_recall = 0.95
 weight_grid = [0.0, 0.25, 0.5, 0.75, 1.0]   # w in anomaly = w*baseline_pct + (1-w)*iforest_pct
 default_weight = 0.5                        # used where there are no labels to tune w (OTRF)
+feature_set = "all"                         # feature set behind the alerts: all | no_shares
 otrf_alert_quantile = 0.90                  # OTRF: alert on the top 10% of windows
 min_split_share = 0.20                      # stop if a LANL split holds less than this share of red-team events
 max_gap_windows = 1                         # alerts at most this many windows apart join one incident

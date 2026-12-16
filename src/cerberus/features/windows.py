@@ -45,11 +45,34 @@ FEATURES: dict[str, str] = {
     "n_logon_network": "count",
     "n_logon_service_batch": "count",
     "n_logon_other": "count",
+    "share_logon_interactive": "ratio",
+    "share_logon_remote_interactive": "ratio",
+    "share_logon_network": "ratio",
+    "share_logon_service_batch": "ratio",
+    "share_logon_other": "ratio",
     "off_hours_ratio": "ratio",
     "n_new_dst_hosts": "count",
     "n_new_src_hosts": "count",
+    "new_dst_share": "ratio",
     "n_rare_processes": "count",
     "n_rare_event_types": "count",
+}
+
+# Share features added 2026-12-16 next to the volume features (which stay). Shares of a
+# logon type are out of the window's events that have a logon type; new_dst_share is
+# n_new_dst_hosts / n_dst_hosts. Each is 0 when its denominator is 0.
+SHARE_FEATURES: tuple[str, ...] = (
+    "share_logon_interactive",
+    "share_logon_remote_interactive",
+    "share_logon_network",
+    "share_logon_service_batch",
+    "share_logon_other",
+    "new_dst_share",
+)
+# Feature sets compared on LANL validation; feature selection is decided there, not on OTRF.
+FEATURE_SETS: dict[str, tuple[str, ...]] = {
+    "all": tuple(FEATURES),
+    "no_shares": tuple(f for f in FEATURES if f not in SHARE_FEATURES),
 }
 
 # Columns derived from labels: for evaluation only, never features or agent input.
@@ -80,9 +103,15 @@ class Window(BaseModel):
     n_logon_network: int
     n_logon_service_batch: int
     n_logon_other: int
+    share_logon_interactive: float
+    share_logon_remote_interactive: float
+    share_logon_network: float
+    share_logon_service_batch: float
+    share_logon_other: float
     off_hours_ratio: float
     n_new_dst_hosts: int
     n_new_src_hosts: int
+    new_dst_share: float
     n_rare_processes: int
     n_rare_event_types: int
     event_ids: list[str]
@@ -128,7 +157,16 @@ def _machine_filter(cfg: FeatureConfig) -> str:
 def _features_sql(cfg: FeatureConfig) -> str:
     ws_us = cfg.window_seconds * 1_000_000
     logon = {cat: f"count(*) FILTER (WHERE logon_cat = '{cat}')" for cat in LOGON_CATEGORIES}
+    shares = ",\n    ".join(
+        f"coalesce({col.replace('share_', 'n_')} / nullif(n_logon_typed, 0), 0.0) AS {col}"
+        for col in SHARE_FEATURES
+        if col.startswith("share_logon_")
+    )
     return f"""
+SELECT agg.* EXCLUDE (n_logon_typed),
+    {shares},
+    coalesce(n_new_dst_hosts / nullif(n_dst_hosts, 0), 0.0) AS new_dst_share
+FROM (
 WITH ev AS (
     SELECT *,
         make_timestamp((epoch_us(timestamp) // {ws_us}) * {ws_us}) AS window_start,
@@ -178,6 +216,7 @@ SELECT
     {logon["network"]}                              AS n_logon_network,
     {logon["service_batch"]}                        AS n_logon_service_batch,
     count(*) FILTER (WHERE logon_cat = 'other')     AS n_logon_other,
+    count(*) FILTER (WHERE logon_cat IS NOT NULL)   AS n_logon_typed,
     avg(off_hours::INT)                             AS off_hours_ratio,
     count(*) FILTER (WHERE new_dst)                 AS n_new_dst_hosts,
     count(*) FILTER (WHERE new_src)                 AS n_new_src_hosts,
@@ -188,6 +227,7 @@ SELECT
     list_sort(list_distinct(flatten(list(technique_ids)))) AS technique_ids
 FROM flagged
 GROUP BY source, dataset_id, user, window_start
+) agg
 ORDER BY source, dataset_id NULLS FIRST, user, window_start
 """
 

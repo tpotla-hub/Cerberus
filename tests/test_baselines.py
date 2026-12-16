@@ -98,3 +98,17 @@ def test_typical_window_scores_lower_than_unusual_one():
 def test_empty_fit_set_is_an_error():
     with pytest.raises(ValueError):
         fit_baselines(_df([_win("a")]).iloc[0:0], CFG, per_user=True)
+
+
+def test_baselines_use_only_the_given_feature_set():
+    from cerberus.features.windows import FEATURE_SETS
+
+    fit = _df(_history("alice", 5))
+    features = FEATURE_SETS["no_shares"]
+    model = fit_baselines(fit, CFG, per_user=True, features=features)
+    assert model.features == features
+    assert list(model.user_center.columns) == list(features)
+    # a jump in a share feature is invisible to the no_shares set
+    s = score_baselines(_df([_win("alice", n_events=11, n_success=10, new_dst_share=1.0)]),
+                        model, CFG)  # fmt: skip
+    assert s.loc[0, "baseline_score"] == 0.0

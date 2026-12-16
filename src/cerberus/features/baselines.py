@@ -24,18 +24,18 @@ from cerberus.features.windows import FEATURES
 MAD_TO_SD = 1.4826
 
 
-def transform(df: pd.DataFrame) -> pd.DataFrame:
+def transform(df: pd.DataFrame, features: tuple[str, ...] = tuple(FEATURES)) -> pd.DataFrame:
     """Model-ready feature values: log1p(count) features, raw ratio features."""
     out = pd.DataFrame(index=df.index)
-    for name, kind in FEATURES.items():
+    for name in features:
         values = df[name].astype("float64")
-        out[name] = np.log1p(values) if kind == "count" else values
+        out[name] = np.log1p(values) if FEATURES[name] == "count" else values
     return out
 
 
-def _min_scale(cfg: BaselineConfig) -> np.ndarray:
+def _min_scale(cfg: BaselineConfig, features: tuple[str, ...]) -> np.ndarray:
     return np.array(
-        [cfg.min_scale_count if k == "count" else cfg.min_scale_ratio for k in FEATURES.values()]
+        [cfg.min_scale_count if FEATURES[f] == "count" else cfg.min_scale_ratio for f in features]
     )
 
 
@@ -47,21 +47,27 @@ def _center_scale(x: pd.DataFrame, floor: np.ndarray) -> tuple[np.ndarray, np.nd
 
 @dataclass
 class BaselineModel:
+    features: tuple[str, ...]
     global_center: np.ndarray
     global_scale: np.ndarray
     user_center: pd.DataFrame  # index: user, columns: features
     user_scale: pd.DataFrame
 
 
-def fit_baselines(fit: pd.DataFrame, cfg: BaselineConfig, per_user: bool) -> BaselineModel:
+def fit_baselines(
+    fit: pd.DataFrame,
+    cfg: BaselineConfig,
+    per_user: bool,
+    features: tuple[str, ...] = tuple(FEATURES),
+) -> BaselineModel:
     """Fit the global baseline and, if enabled, one per user with enough fit windows."""
     if fit.empty:
         raise ValueError("no fit windows to build a baseline from")
-    x = transform(fit)
-    floor = _min_scale(cfg)
+    x = transform(fit, features)
+    floor = _min_scale(cfg, features)
     g_center, g_scale = _center_scale(x, floor)
 
-    cols = list(FEATURES)
+    cols = list(features)
     centers, scales = [], []
     if per_user:
         counts = fit["user"].value_counts()
@@ -71,6 +77,7 @@ def fit_baselines(fit: pd.DataFrame, cfg: BaselineConfig, per_user: bool) -> Bas
             scales.append(pd.Series(s, index=cols, name=user))
     empty = pd.DataFrame(columns=cols, dtype="float64")
     return BaselineModel(
+        features=tuple(features),
         global_center=g_center,
         global_scale=g_scale,
         user_center=pd.DataFrame(centers) if centers else empty,
@@ -80,7 +87,7 @@ def fit_baselines(fit: pd.DataFrame, cfg: BaselineConfig, per_user: bool) -> Bas
 
 def score_baselines(df: pd.DataFrame, model: BaselineModel, cfg: BaselineConfig) -> pd.DataFrame:
     """Return ``baseline_score``, ``baseline_source`` and ``top_features`` for each window."""
-    x = transform(df).to_numpy()
+    x = transform(df, model.features).to_numpy()
     has_own = df["user"].isin(model.user_center.index).to_numpy()
     center = np.tile(model.global_center, (len(df), 1))
     scale = np.tile(model.global_scale, (len(df), 1))
@@ -93,7 +100,7 @@ def score_baselines(df: pd.DataFrame, model: BaselineModel, cfg: BaselineConfig)
     k = min(cfg.top_k, z.shape[1])
     top_k_mean = np.sort(z, axis=1)[:, -k:].mean(axis=1)
 
-    names = np.array(list(FEATURES))
+    names = np.array(list(model.features))
     order = np.argsort(-z, axis=1, kind="stable")
     top = [
         [str(names[j]) for j in row[:k] if zrow[j] >= cfg.top_feature_z]

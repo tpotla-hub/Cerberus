@@ -57,6 +57,7 @@ class ScoringConfig(BaseModel):
     target_recall: float = Field(gt=0.0, le=1.0)
     weight_grid: list[float]
     default_weight: float = Field(ge=0.0, le=1.0)
+    feature_set: str = "all"
     otrf_alert_quantile: float = Field(ge=0.0, lt=1.0)
     min_split_share: float = Field(ge=0.0, le=0.5)
     max_gap_windows: int = Field(ge=0)

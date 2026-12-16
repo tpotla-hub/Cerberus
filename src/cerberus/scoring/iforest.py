@@ -2,25 +2,36 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
 
 from cerberus.config import IForestConfig
 from cerberus.features.baselines import transform
+from cerberus.features.windows import FEATURES
 
 
-def fit_iforest(fit: pd.DataFrame, cfg: IForestConfig) -> IsolationForest:
+@dataclass(frozen=True)
+class IForestModel:
+    forest: IsolationForest
+    features: tuple[str, ...]
+
+
+def fit_iforest(
+    fit: pd.DataFrame, cfg: IForestConfig, features: tuple[str, ...] = tuple(FEATURES)
+) -> IForestModel:
     """Fit on the fit windows only, contamination left at 'auto', fixed seed."""
     if len(fit) < 2:
         raise ValueError("Isolation Forest needs at least 2 fit windows")
-    model = IsolationForest(
+    forest = IsolationForest(
         n_estimators=cfg.n_estimators, contamination="auto", random_state=cfg.seed
     )
-    model.fit(transform(fit).to_numpy())
-    return model
+    forest.fit(transform(fit, features).to_numpy())
+    return IForestModel(forest, tuple(features))
 
 
-def score_iforest(model: IsolationForest, df: pd.DataFrame) -> np.ndarray:
-    """Anomaly score per window: higher is more anomalous."""
-    return -model.score_samples(transform(df).to_numpy())
+def score_iforest(model: IForestModel, df: pd.DataFrame) -> np.ndarray:
+    """Anomaly score per window: higher is more anomalous (same features as the fit)."""
+    return -model.forest.score_samples(transform(df, model.features).to_numpy())

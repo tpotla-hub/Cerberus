@@ -58,10 +58,15 @@ def test_lanl_pipeline_tunes_on_validation_and_reports_test():
     # the baseline-day attack window is left out of the fit
     base = run.windows[run.windows["split"] == "baseline"]
     assert run.n_fit == len(base) - 1
-    val, test = run.variants["combined"]
+    val, test = run.variants["combined | all"]
     assert val.recall >= 0.95
     assert test.recall == 1.0 and test.alerts >= 1
-    assert set(run.variants) == {"baseline only", "iforest only", "combined"}
+    assert set(run.variants) == {
+        f"{v} | {fs}"
+        for v in ("baseline only", "iforest only", "combined")
+        for fs in ("all", "no_shares")
+    }
+    assert set(run.weights) == {"all", "no_shares"}
     assert run.weight in _settings().scoring.weight_grid
     attack_windows = set(run.windows.loc[run.windows["n_labeled"] > 0, "window_id"])
     assert attack_windows - set(base["window_id"]) <= set(run.alerts["window_id"])
@@ -116,5 +121,23 @@ def test_otrf_pipeline_is_global_and_alerts_on_top_share():
     assert (run.windows["split"] == "all").all()
     assert run.weight == 0.5
     assert len(run.alerts) == 3  # top 10% of 30 windows
-    assert run.coverage["combined"] == {"SDWIN-03"}
+    assert run.coverage["combined | all"] == {"SDWIN-03"}
+    assert len(run.coverage) == 6
     assert set(run.alerts["dataset_id"]) == {"SDWIN-03"}
+
+
+def test_lanl_report_runs_on_the_synthetic_slice(capsys):
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "evaluate_scoring", Path(__file__).parents[1] / "scripts" / "evaluate_scoring.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    settings = _settings()
+    run = run_scoring(events_db(_lanl_slice([2, 5, 8])), "lanl", settings, write=False)
+    mod.report_lanl(run, settings)
+    out = capsys.readouterr().out
+    assert "combined | no_shares" in out and "val prec" in out
+    assert "Red-team events per split" in out

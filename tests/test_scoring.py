@@ -87,3 +87,15 @@ def test_choose_weight_prefers_the_component_that_separates_labels():
     w, at = choose_weight(b, i, labeled, [0.0, 0.5, 1.0], 0.95)
     assert w == 1.0
     assert at.precision == 1.0
+
+
+def test_iforest_uses_only_the_given_features():
+    from cerberus.features.windows import FEATURE_SETS
+
+    rng = np.random.default_rng(1)
+    fit, test = _windows(100, rng), _windows(5, rng)
+    model = fit_iforest(fit, IF_CFG, FEATURE_SETS["no_shares"])
+    assert model.features == FEATURE_SETS["no_shares"]
+    before = score_iforest(model, test)
+    test["new_dst_share"] = 1.0  # not in the feature set: scores don't move
+    np.testing.assert_array_equal(before, score_iforest(model, test))

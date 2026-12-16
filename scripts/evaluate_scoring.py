@@ -89,8 +89,8 @@ def report_otrf(run: ScoringRun, settings: Settings, raw_otrf: Path) -> None:
 
     print("\nDatasets covered per scoring variant (same top-share rule) [coverage check]")
     for name, covered in run.coverage.items():
-        print(f"  {name:<14} {len(covered & set(DATASETS)):>2} / {len(DATASETS)}")
-    missed = sorted(set(DATASETS) - run.coverage["combined"])
+        print(f"  {name:<26} {len(covered & set(DATASETS)):>2} / {len(DATASETS)}")
+    missed = sorted(set(DATASETS) - run.coverage[f"combined | {settings.scoring.feature_set}"])
     print(f"  not covered by combined: {', '.join(missed) if missed else 'none'}")
 
 
@@ -109,22 +109,27 @@ def report_lanl(run: ScoringRun, settings: Settings) -> None:
         "Red-team events per split  "
         + ", ".join(f"{k} {v:,} ({v / total:.0%})" for k, v in run.split_labeled.items())
     )
+    weights = ", ".join(f"{fs} {w:.2f}" for fs, w in run.weights.items())
     print(
-        f"Weight         w = {run.weight:.2f} (best validation precision at "
+        f"Weights        {weights} (best validation precision at "
         f"{sc.target_recall:.0%} recall over {sc.weight_grid})"
     )
-    print(f"Threshold      anomaly >= {run.threshold:.4f} (chosen on validation)\n")
+    print(
+        f"Alerts from    combined | {sc.feature_set}: anomaly >= {run.threshold:.4f} "
+        "(chosen on validation)\n"
+    )
+    print("Feature selection (all vs no_shares) is decided on the VALIDATION columns.")
 
     print(f"Test days, threshold chosen on validation for {sc.target_recall:.0%} event recall")
     print(
-        f"  {'variant':<14} {'thr':>7} {'alerts':>8} {'windows':>9} {'recall':>7} "
-        f"{'precision':>9} {'reduction':>9}   (validation recall)"
+        f"  {'variant':<26} {'thr':>7} {'alerts':>8} {'windows':>9} {'recall':>7} "
+        f"{'precision':>9} {'reduction':>9}   {'val recall':>10} {'val prec':>9}"
     )
     for name, (val, test) in run.variants.items():
         print(
-            f"  {name:<14} {test.threshold:>7.4f} {test.alerts:>8,} {test.windows:>9,} "
+            f"  {name:<26} {test.threshold:>7.4f} {test.alerts:>8,} {test.windows:>9,} "
             f"{_pct(test.recall):>7} {_pct(test.precision):>9} "
-            f"{_pct(test.volume_reduction):>9}   ({_pct(val.recall)})"
+            f"{_pct(test.volume_reduction):>9}   {_pct(val.recall):>10} {_pct(val.precision):>9}"
         )
     print(
         f"\nAlerts written  {len(run.alerts):,} (validation + test), "
