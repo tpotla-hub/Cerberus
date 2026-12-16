@@ -7,6 +7,7 @@ never see labels. Evaluation joins labels back from the windows table.
 from __future__ import annotations
 
 import json
+import logging
 from datetime import datetime
 
 import duckdb
@@ -16,6 +17,8 @@ from pydantic import BaseModel, ConfigDict
 
 from cerberus.features.windows import FEATURES, Window
 from cerberus.schema import arrow_schema, table_ddl
+
+log = logging.getLogger(__name__)
 
 
 class Alert(BaseModel):
@@ -126,11 +129,27 @@ def _to_arrow(df: pd.DataFrame, model: type[BaseModel]) -> pa.Table:
 
 
 def write_results(con: duckdb.DuckDBPyConnection, source: str, frames: dict[str, pd.DataFrame]):
-    """Replace one source's rows in the windows, alerts and incidents tables."""
+    """Replace one source's rows in the windows, alerts and incidents tables.
+
+    These tables are derived data. If a stored table's columns no longer match its model
+    (the schema changed), it is dropped and recreated: other sources must be rescored.
+    """
     for name, df in frames.items():
         model, key = TABLES[name]
+        existing = [
+            r[0]
+            for r in con.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = ? AND table_schema = current_schema() "
+                "ORDER BY ordinal_position",
+                [name],
+            ).fetchall()
+        ]
+        if existing and existing != list(model.model_fields):
+            log.warning("table %s has an old schema; recreating it (rescore other sources)", name)
+            con.execute(f"DROP TABLE {name}")
         con.execute(table_ddl(model, name, primary_key=key))
         con.execute(f"DELETE FROM {name} WHERE source = ?", [source])
         con.register("_frame", _to_arrow(df, model))
-        con.execute(f"INSERT INTO {name} SELECT * FROM _frame")
+        con.execute(f"INSERT INTO {name} BY NAME SELECT * FROM _frame")
         con.unregister("_frame")

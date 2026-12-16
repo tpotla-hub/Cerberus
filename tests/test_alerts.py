@@ -101,3 +101,16 @@ def test_write_results_replaces_one_source_only():
     assert con.execute("SELECT count(*) FROM windows").fetchall()[0][0] == 2
     ev = con.execute("SELECT event_ids FROM incidents WHERE source = 'otrf'").fetchall()[0][0]
     assert ev == ["e0a", "e0b"]
+
+
+def test_write_results_recreates_a_table_with_an_old_schema(caplog):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE alerts (alert_id VARCHAR, source VARCHAR)")  # an older schema
+    con.execute("INSERT INTO alerts VALUES ('old-1', 'lanl')")
+    df = _scored([{"hour": 0, "score": 0.9, "source": "otrf", "dataset_id": "SDWIN-1"}])
+    a, _ = build_alerts(df, threshold=0.5, window_seconds=H, max_gap_windows=1)
+    write_results(con, "otrf", {"alerts": a})
+    assert "old schema" in caplog.text
+    assert con.execute("SELECT source FROM alerts").fetchall() == [("otrf",)]
+    cols = [r[0] for r in con.execute("DESCRIBE alerts").fetchall()]
+    assert cols == list(Alert.model_fields)
