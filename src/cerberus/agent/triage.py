@@ -13,8 +13,9 @@ from cerberus.agent.llm import LLMGateway
 from cerberus.agent.loop import PROMPT_VERSION, AgentResult, run_agent
 from cerberus.agent.tools import ToolContext
 from cerberus.config import Settings
+from cerberus.db import ensure_table
 from cerberus.policy.autoclose import Decision, PolicyInput, decide
-from cerberus.schema import insert_sql, table_ddl
+from cerberus.schema import insert_sql
 
 
 class VerdictRow(BaseModel):
@@ -43,6 +44,7 @@ class VerdictRow(BaseModel):
     turns: int
     retries: int
     via_text: bool
+    coerced: bool
     error: str | None
     injection_hits: list[str]
     risk_signals: list[str]
@@ -87,6 +89,7 @@ def verdict_row(
         turns=res.turns,
         retries=res.retries,
         via_text=res.via_text,
+        coerced=res.coerced,
         error=res.error,
         injection_hits=case.injection,
         risk_signals=case.risk_signals,
@@ -164,7 +167,7 @@ def triage(
 
 
 def write_verdicts(con: duckdb.DuckDBPyConnection, rows: list[VerdictRow]) -> None:
-    con.execute(table_ddl(VerdictRow, "verdicts", primary_key="verdict_id"))
+    ensure_table(con, VerdictRow, "verdicts", "verdict_id")
     sql = insert_sql(VerdictRow, "verdicts", replace=True)
     for r in rows:
         con.execute(sql, [getattr(r, c) for c in VerdictRow.model_fields])

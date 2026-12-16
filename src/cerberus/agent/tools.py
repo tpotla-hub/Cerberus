@@ -10,14 +10,22 @@ Every result is compact JSON with a hard byte cap, wrapped as untrusted data.
 
 from __future__ import annotations
 
+import ast
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Annotated, Any
 
 import duckdb
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+)
 
 from cerberus.agent.attack import AttackIndex
 from cerberus.agent.sanitize import clean, data_block
@@ -144,6 +152,35 @@ class ToolContext:
 
 # ---------------------------------------------------------------- tool inputs
 
+_EMPTY = ("", "[]", "null", "none")
+
+
+def list_from_string(v: object) -> object:
+    """Small local models often send arrays as JSON or Python list text ("['E1', 'E2']").
+
+    Decode such strings to lists; anything else is left for normal validation.
+    """
+    if not isinstance(v, str):
+        return v
+    text = v.strip()
+    if text.lower() in _EMPTY:
+        return []
+    for parse in (json.loads, ast.literal_eval):
+        try:
+            out = parse(text)
+        except (ValueError, SyntaxError, TypeError, MemoryError, RecursionError):
+            continue
+        if isinstance(out, (list, tuple)):
+            return list(out)
+    return [text] if "," not in text else [t.strip() for t in text.split(",") if t.strip()]
+
+
+def none_from_empty(v: object) -> object:
+    return None if isinstance(v, str) and v.strip().lower() in _EMPTY else v
+
+
+StrList = Annotated[list[str], BeforeValidator(list_from_string)]
+
 
 class _Input(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -164,8 +201,10 @@ class UserHistoryInput(_Input):
 
 
 class RelatedEventsInput(_Input):
-    event_refs: list[str] = Field(default=[], max_length=20)
-    event_type: str | None = Field(default=None, max_length=100)
+    event_refs: StrList = Field(default=[], max_length=20)
+    event_type: Annotated[str | None, BeforeValidator(none_from_empty)] = Field(
+        default=None, max_length=100
+    )
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=20, ge=1, le=20)
 

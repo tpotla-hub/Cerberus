@@ -2,11 +2,39 @@
 
 from __future__ import annotations
 
+import logging
+from datetime import UTC, datetime
 from pathlib import Path
 
 import duckdb
+from pydantic import BaseModel
 
-from cerberus.schema import COLUMNS, EVENTS_DDL
+from cerberus.schema import COLUMNS, EVENTS_DDL, table_ddl
+
+log = logging.getLogger(__name__)
+
+
+def table_columns(con: duckdb.DuckDBPyConnection, name: str) -> list[str]:
+    return [
+        r[0]
+        for r in con.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = ? AND table_schema = current_schema() ORDER BY ordinal_position",
+            [name],
+        ).fetchall()
+    ]
+
+
+def ensure_table(
+    con: duckdb.DuckDBPyConnection, model: type[BaseModel], name: str, key: str
+) -> None:
+    """Create a log table from its model. A stale one is renamed and kept, not dropped."""
+    existing = table_columns(con, name)
+    if existing and existing != list(model.model_fields):
+        old = f"{name}_old_{datetime.now(UTC):%Y%m%d%H%M%S}"
+        log.warning("table %s has an old schema; kept as %s", name, old)
+        con.execute(f'ALTER TABLE "{name}" RENAME TO "{old}"')
+    con.execute(table_ddl(model, name, primary_key=key))
 
 
 def parquet_glob(directory: Path) -> str:

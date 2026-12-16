@@ -143,3 +143,29 @@ def test_attack_lookup(world):
 def test_bad_calls_return_errors_not_exceptions(world, name, args):
     text, err = run_tool(world, name, args)
     assert err and text
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("['E1', 'E2']", ["E1", "E2"]),
+        ('["E1"]', ["E1"]),
+        ("[]", []),
+        ("", []),
+        ("E1, E2", ["E1", "E2"]),
+        ("E3", ["E3"]),
+        (["E1"], ["E1"]),
+    ],
+)
+def test_list_from_string(value, expected):
+    from cerberus.agent.tools import list_from_string
+
+    assert list_from_string(value) == expected
+
+
+def test_string_args_from_small_models_are_accepted(world):
+    run_tool(world, "get_related_events", {"limit": "5"})
+    text, err = run_tool(
+        world, "get_related_events", {"event_refs": "['E1']", "event_type": "[]", "limit": "20"}
+    )
+    assert not err and [e["ref"] for e in _payload(text)["result"]["events"]] == ["E1"]

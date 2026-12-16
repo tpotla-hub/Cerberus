@@ -77,3 +77,25 @@ def test_sql_literal_escapes_quotes():
 
     assert sql_literal("a'b") == "'a''b'"
     assert duckdb.sql(f"SELECT {sql_literal(chr(39) + 'x')}").fetchall()[0][0] == "'x"
+
+
+def test_ensure_table_keeps_a_stale_log_table():
+    import duckdb
+    from pydantic import BaseModel
+
+    from cerberus.db import ensure_table, table_columns
+
+    class Row(BaseModel):
+        row_id: str
+        added: int
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE log (row_id VARCHAR PRIMARY KEY)")
+    con.execute("INSERT INTO log VALUES ('kept')")
+    ensure_table(con, Row, "log", "row_id")
+    assert table_columns(con, "log") == ["row_id", "added"]
+    old = [r[0] for r in con.execute("SHOW TABLES").fetchall() if r[0].startswith("log_old_")]
+    assert len(old) == 1
+    assert con.execute(f'SELECT * FROM "{old[0]}"').fetchall() == [("kept",)]
+    ensure_table(con, Row, "log", "row_id")  # same schema: nothing renamed
+    assert len([r for r in con.execute("SHOW TABLES").fetchall() if "old" in r[0]]) == 1

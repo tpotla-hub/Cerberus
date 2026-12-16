@@ -28,7 +28,8 @@ import duckdb
 from pydantic import BaseModel, ConfigDict
 
 from cerberus.config import LLMConfig, Price
-from cerberus.schema import insert_sql, table_ddl
+from cerberus.db import ensure_table
+from cerberus.schema import insert_sql
 
 ALLOW_API_ENV = "CERBERUS_ALLOW_API"
 CACHE_WRITE_FACTOR = 1.25  # 5-minute cache writes cost 1.25x base input
@@ -216,7 +217,7 @@ class LLMGateway:
 
     def __post_init__(self) -> None:
         if self.con is not None:
-            self.con.execute(table_ddl(LLMCall, "llm_calls", primary_key="call_id"))
+            ensure_table(self.con, LLMCall, "llm_calls", "call_id")
 
     def cache_key(self, request: LLMRequest) -> str:
         blob = json.dumps(

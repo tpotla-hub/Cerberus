@@ -18,9 +18,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from cerberus.agent.llm import BudgetExceeded, LLMError, LLMGateway, LLMRequest
-from cerberus.agent.tools import ToolContext, run_tool, tool_specs
+from cerberus.agent.tools import ToolContext, list_from_string, run_tool, tool_specs
 
-PROMPT_VERSION = "triage-v1"
+PROMPT_VERSION = "triage-v2"
 
 SYSTEM_PROMPT = """\
 You are a SOC triage assistant. You review one security incident built from Windows \
@@ -64,7 +64,11 @@ SUBMIT_TOOL = {
         "additionalProperties": False,
         "properties": {
             "verdict": {"type": "string", "enum": ["benign", "suspicious", "malicious"]},
-            "confidence": {"type": "number", "description": "0 to 1."},
+            "confidence": {
+                "type": "number",
+                "description": "How sure you are of the verdict: a number from 0.0 to 1.0, "
+                "for example 0.75.",
+            },
             "attack_techniques": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -113,6 +117,7 @@ class Verdict(BaseModel):
     @field_validator("attack_techniques", "cited_event_ids", mode="before")
     @classmethod
     def _strip(cls, v: object) -> object:
+        v = list_from_string(v)
         if isinstance(v, list):
             return [str(x).strip().upper() for x in v if str(x).strip()]
         return v
@@ -130,6 +135,7 @@ class AgentResult:
     turns: int = 0
     retries: int = 0
     via_text: bool = False  # the verdict came as JSON text, not a tool call
+    coerced: bool = False  # list fields arrived as strings and were decoded
     error: str | None = None
 
 
@@ -159,6 +165,17 @@ def verdict_from_text(text: str) -> dict | None:
 
 def _errors(e: ValidationError) -> str:
     return "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())[:500]
+
+
+LIST_FIELDS = ("attack_techniques", "cited_event_ids")
+
+
+def _parse(raw: object, result: AgentResult) -> Verdict:
+    """Validate a verdict, noting whether list fields had to be decoded from strings."""
+    v = Verdict.model_validate(raw if isinstance(raw, dict) else {})
+    if isinstance(raw, dict) and any(isinstance(raw.get(k), str) for k in LIST_FIELDS):
+        result.coerced = True
+    return v
 
 
 def finalize(v: Verdict, ctx: ToolContext, result: AgentResult) -> AgentResult:
@@ -216,7 +233,7 @@ def run_agent(
             if raw is not None:
                 try:
                     res.via_text = True
-                    return finalize(Verdict.model_validate(raw), ctx, res)
+                    return finalize(_parse(raw, res), ctx, res)
                 except ValidationError as e:
                     problem = f"Your verdict was invalid: {_errors(e)}."
             if res.retries:
@@ -233,7 +250,7 @@ def run_agent(
         for b in uses:
             if b["name"] == "submit_verdict":
                 try:
-                    v = Verdict.model_validate(b.get("input") or {})
+                    v = _parse(b.get("input") or {}, res)
                 except ValidationError as e:
                     submit_error = (
                         f"Invalid verdict: {_errors(e)}. Fix it and call submit_verdict again."
