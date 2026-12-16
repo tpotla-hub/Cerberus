@@ -29,3 +29,17 @@ uv run python scripts/data_summary.py
 ```
 
 LANL machine accounts (user names ending in `$`) are dropped in the MVP.
+
+## Scoring (milestone 2)
+
+```bash
+uv run python scripts/evaluate_scoring.py --source otrf   # coverage check, see below
+uv run python scripts/evaluate_scoring.py --source lanl   # once the LANL slice is ingested
+```
+
+Builds per-user window features from the events, scores them with per-user baselines and
+an Isolation Forest, and writes `windows`, `alerts` and `incidents` tables to
+`data/cerberus.duckdb`. On LANL the threshold is chosen on validation days for 95% recall
+of red-team events and reported on test days. **OTRF results are a coverage check, not
+detection performance:** OTRF has no benign period, so its models are fit on the windows
+they score, and labels are dataset-level only.

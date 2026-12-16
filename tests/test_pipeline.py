@@ -1,0 +1,120 @@
+import numpy as np
+import pytest
+
+from cerberus.config import load_settings
+from cerberus.scoring import pipeline
+from cerberus.scoring.pipeline import SplitImbalanceError, run_scoring
+from tests.factories import event, events_db
+
+DAY, H = 86_400, 3600
+USERS = [f"U{i}@DOM1" for i in range(8)]
+
+
+def _settings(baseline_days=4):
+    s = load_settings()
+    return s.model_copy(
+        update={
+            "lanl": s.lanl.model_copy(update={"baseline_days": baseline_days}),
+            "iforest": s.iforest.model_copy(update={"n_estimators": 50}),
+        }
+    )
+
+
+def _normal_day(rng, day):
+    rows = []
+    for u, user in enumerate(USERS):
+        for hour in (9, 11, 14):
+            for k in range(int(rng.integers(3, 7))):
+                rows.append(
+                    event(t=day * DAY + hour * H + k * 60, user=user, src_host=f"C{u}",
+                          dst_host=f"S{k % 2}", outcome="success")
+                )  # fmt: skip
+    return rows
+
+
+def _attack(day, user="U1@DOM1", hosts=25):
+    """Burst of failed network logons to many new hosts at 02:00, labeled red team."""
+    return [
+        event(t=day * DAY + 2 * H + k * 30, user=user, src_host="C1", dst_host=f"X{day}-{k}",
+              outcome="failure" if k % 2 else "success", label=True)
+        for k in range(hosts)
+    ]  # fmt: skip
+
+
+def _lanl_slice(attack_days):
+    rng = np.random.default_rng(3)
+    rows = [r for d in range(10) for r in _normal_day(rng, d)]
+    for d in attack_days:
+        rows += _attack(d)
+    return rows
+
+
+def test_lanl_pipeline_tunes_on_validation_and_reports_test():
+    rows = _lanl_slice(attack_days=[2, 5, 8])  # baseline, validation, test
+    con = events_db(rows)
+    run = run_scoring(con, "lanl", _settings())
+
+    assert run.split_labeled == {"baseline": 25, "validation": 25, "test": 25}
+    # the baseline-day attack window is left out of the fit
+    base = run.windows[run.windows["split"] == "baseline"]
+    assert run.n_fit == len(base) - 1
+    val, test = run.variants["combined"]
+    assert val.recall >= 0.95
+    assert test.recall == 1.0 and test.alerts >= 1
+    assert set(run.variants) == {"baseline only", "iforest only", "combined"}
+    assert run.weight in _settings().scoring.weight_grid
+    attack_windows = set(run.windows.loc[run.windows["n_labeled"] > 0, "window_id"])
+    assert attack_windows - set(base["window_id"]) <= set(run.alerts["window_id"])
+    assert (run.alerts["split"] != "baseline").all()
+    per_user = run.windows["baseline_source"].eq("user")
+    assert per_user.all()  # every user has >= min_windows baseline windows here
+
+    stored = con.execute("SELECT count(*) FROM alerts WHERE source = 'lanl'").fetchall()[0][0]
+    assert stored == len(run.alerts)
+    cols = {r[0] for r in con.execute("DESCRIBE alerts").fetchall()}
+    assert not cols & {"label", "n_labeled", "technique_ids"}
+
+
+def test_lanl_new_user_falls_back_to_global_baseline():
+    rows = _lanl_slice(attack_days=[5, 8])
+    rows.append(event(t=7 * DAY + 10 * H, user="NEW@DOM1", src_host="C99", dst_host="S0"))
+    run = run_scoring(events_db(rows), "lanl", _settings(), write=False)
+    new = run.windows[run.windows["user"] == "NEW@DOM1"]
+    assert list(new["baseline_source"]) == ["global"]
+
+
+def test_lanl_lopsided_split_stops_before_tuning(monkeypatch):
+    def must_not_run(*a, **k):
+        raise AssertionError("fitting started despite the lopsided split")
+
+    monkeypatch.setattr(pipeline, "fit_iforest", must_not_run)
+    monkeypatch.setattr(pipeline, "fit_baselines", must_not_run)
+    rows = _lanl_slice(attack_days=[5, 6])  # validation only: test holds 0%
+    con = events_db(rows)
+    with pytest.raises(SplitImbalanceError) as err:
+        run_scoring(con, "lanl", _settings())
+    assert err.value.counts == {"baseline": 0, "validation": 50, "test": 0}
+    assert "Stopping before tuning" in str(err.value)
+    tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+    assert "alerts" not in tables
+
+
+def test_otrf_pipeline_is_global_and_alerts_on_top_share():
+    rows = []
+    for d in range(10):
+        ds = f"SDWIN-{d:02d}"
+        n = 200 if d == 3 else 5  # one dataset is far busier
+        rows += [
+            event(t=d * DAY + k, source="otrf", dataset_id=ds, user=f"u{j}@D",
+                  dst_host="WKS5", technique_ids=["T1003.001"], label=None)
+            for j in range(3) for k in range(n)
+        ]  # fmt: skip
+    con = events_db(rows)
+    run = run_scoring(con, "otrf", _settings())
+    assert len(run.windows) == 30 and run.n_fit == 30
+    assert (run.windows["baseline_source"] == "global").all()
+    assert (run.windows["split"] == "all").all()
+    assert run.weight == 0.5
+    assert len(run.alerts) == 3  # top 10% of 30 windows
+    assert run.coverage["combined"] == {"SDWIN-03"}
+    assert set(run.alerts["dataset_id"]) == {"SDWIN-03"}
