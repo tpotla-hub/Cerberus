@@ -96,7 +96,7 @@ def table_ddl(model: type[BaseModel], table: str, primary_key: str | None = None
     return (
         f"CREATE TABLE IF NOT EXISTS {table} (\n"
         + ",\n".join(
-            f"    {name} {duck_t}{'' if nullable else ' NOT NULL'}"
+            f'    "{name}" {duck_t}{"" if nullable else " NOT NULL"}'
             + (" PRIMARY KEY" if name == primary_key else "")
             for name, _, duck_t, nullable in _column_types(model)
         )
