@@ -104,7 +104,11 @@ class MessagesBackend:
         resp = self.client.messages.create(
             model=self.model,
             max_tokens=request.max_tokens,
-            system=[{"type": "text", "text": request.system}],
+            # Breakpoint 1: tools + the fixed system prompt, shared by every incident.
+            # Breakpoint 2 (top-level, automatic): the conversation so far, per turn.
+            system=[
+                {"type": "text", "text": request.system, "cache_control": {"type": "ephemeral"}}
+            ],
             messages=request.messages,
             tools=[{**t, "strict": True} for t in request.tools],
             cache_control={"type": "ephemeral"},

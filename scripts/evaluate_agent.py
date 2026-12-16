@@ -165,6 +165,12 @@ def spend(rows: list[VerdictRow], llm: LLMGateway, elapsed: float) -> None:
         f"LLM calls {len(llm.calls)} ({hits} from cache), tokens in {tin:,} / out {tout:,} "
         f"(per case {tin / max(n, 1):,.0f} / {tout / max(n, 1):,.0f})"
     )
+    live = [c for c in llm.calls if not c.cache_hit]
+    print(
+        f"Prompt cache  read {sum(c.cache_read_tokens for c in live):,} / "
+        f"written {sum(c.cache_write_tokens for c in live):,} / "
+        f"uncached {sum(c.input_tokens for c in live):,} input tokens (calls sent this run)"
+    )
     print(
         f"Cost ${cost:.4f} (budget ${llm.budget_usd:.2f}), "
         f"${cost / max(n, 1) * 1000:.2f} per 1,000 incidents, wall time {elapsed:.0f}s"

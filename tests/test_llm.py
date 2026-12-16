@@ -121,3 +121,35 @@ def test_ollama_backend_is_the_default_and_free():
     assert backend.name == "ollama" and cfg.backend == "ollama"
     env = cfg.with_env({"CERBERUS_LLM_MODEL": "llama3.2:3b"})
     assert env.model == "llama3.2:3b" and env.backend == "ollama"
+
+
+def test_messages_backend_caches_system_and_tools_and_sends_no_sampling_params():
+    from types import SimpleNamespace
+
+    from cerberus.agent.llm import MessagesBackend
+
+    sent = {}
+
+    def create(**kw):
+        sent.update(kw)
+        usage = SimpleNamespace(
+            input_tokens=10,
+            output_tokens=5,
+            cache_read_input_tokens=0,
+            cache_creation_input_tokens=0,
+        )
+        return SimpleNamespace(content=[], stop_reason="end_turn", model="m", usage=usage)
+
+    client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    backend = MessagesBackend(
+        "anthropic", "claude-haiku-5-5", client, {"output_config": {"effort": "low"}}
+    )
+    tool = {"name": "t", "description": "d", "input_schema": {"type": "object"}}
+    backend.complete(LLMRequest("fixed system", [{"role": "user", "content": "x"}], [tool], 100))
+    assert sent["system"] == [
+        {"type": "text", "text": "fixed system", "cache_control": {"type": "ephemeral"}}
+    ]
+    assert sent["cache_control"] == {"type": "ephemeral"}  # automatic, conversation prefix
+    assert sent["tools"] == [{**tool, "strict": True}]
+    assert sent["output_config"] == {"effort": "low"}
+    assert not {"temperature", "top_p", "top_k"} & set(sent)
