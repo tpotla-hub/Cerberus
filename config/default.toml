@@ -39,7 +39,8 @@ n_estimators = 200
 target_recall = 0.95
 weight_grid = [0.0, 0.25, 0.5, 0.75, 1.0]   # w in anomaly = w*baseline_pct + (1-w)*iforest_pct
 default_weight = 0.5                        # used where there are no labels to tune w (OTRF)
-feature_set = "all"                         # feature set behind the alerts: all | no_shares
+feature_set = "no_shares"                   # feature set behind the alerts: all | no_shares. Chosen on LANL
+                                            # validation precision at 95% recall, 2026-12-17 (0.7% vs 0.4%)
 otrf_alert_quantile = 0.90                  # OTRF: alert on the top 10% of windows
 min_split_share = 0.20                      # stop if a LANL split holds less than this share of red-team events
 validation_end_day = 11                     # LANL: validation = days 7..11, test = 12..29 (approved 2026-12-17;
