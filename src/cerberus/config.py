@@ -64,6 +64,9 @@ class ScoringConfig(BaseModel):
     feature_set: str = "all"
     otrf_alert_quantile: float = Field(ge=0.0, lt=1.0)
     min_split_share: float = Field(ge=0.0, le=0.5)
+    # LANL: last validation day (inclusive); later days are test. None = split the
+    # post-baseline days 50/50 by time.
+    validation_end_day: int | None = Field(default=None, ge=0)
     max_gap_windows: int = Field(ge=0)
 
 

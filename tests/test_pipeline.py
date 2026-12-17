@@ -10,12 +10,14 @@ DAY, H = 86_400, 3600
 USERS = [f"U{i}@DOM1" for i in range(8)]
 
 
-def _settings(baseline_days=4):
+def _settings(baseline_days=4, validation_end_day=None):
+    # The real config pins LANL's validation end day; the synthetic slice defaults to 50/50.
     s = load_settings()
     return s.model_copy(
         update={
             "lanl": s.lanl.model_copy(update={"baseline_days": baseline_days}),
             "iforest": s.iforest.model_copy(update={"n_estimators": 50}),
+            "scoring": s.scoring.model_copy(update={"validation_end_day": validation_end_day}),
         }
     )
 
@@ -58,6 +60,7 @@ def test_lanl_pipeline_tunes_on_validation_and_reports_test():
     # the baseline-day attack window is left out of the fit
     base = run.windows[run.windows["split"] == "baseline"]
     assert run.n_fit == len(base) - 1
+    assert run.fit_excluded == (1, 25)  # (windows, red-team events) kept out of the fit
     val, test = run.variants["combined | all"]
     assert val.recall >= 0.95
     assert test.recall == 1.0 and test.alerts >= 1
@@ -78,6 +81,19 @@ def test_lanl_pipeline_tunes_on_validation_and_reports_test():
     assert stored == len(run.alerts)
     cols = {r[0] for r in con.execute("DESCRIBE alerts").fetchall()}
     assert not cols & {"label", "n_labeled", "technique_ids"}
+
+
+def test_lanl_validation_end_day_from_config_sets_the_split():
+    rows = _lanl_slice(attack_days=[2, 4, 5, 8])  # baseline days 0..3, post days 4..9
+    default = run_scoring(events_db(rows), "lanl", _settings(), write=False)
+    assert default.split_labeled == {"baseline": 25, "validation": 50, "test": 25}  # 4..6 | 7..9
+
+    run = run_scoring(events_db(rows), "lanl", _settings(validation_end_day=4), write=False)
+    assert (run.periods.baseline_end_day, run.periods.validation_end_day) == (4, 5)
+    assert run.split_labeled == {"baseline": 25, "validation": 25, "test": 50}  # 4 | 5..9
+    days = run.windows["window_start"].dt.floor("D").dt.day - 1  # epoch day 0 = Jan 1
+    assert set(days[run.windows["split"] == "validation"]) == {4}
+    assert set(days[run.windows["split"] == "test"]) == {5, 6, 7, 8, 9}
 
 
 def test_lanl_new_user_falls_back_to_global_baseline():
@@ -141,6 +157,17 @@ def test_lanl_report_runs_on_the_synthetic_slice(capsys):
     out = capsys.readouterr().out
     assert "combined | no_shares" in out and "val prec" in out
     assert "Red-team events per split" in out
+    assert "left out 1 baseline windows holding 25 of 25 baseline-day red-team events (all" in out
+    assert "post-baseline days split 50/50" in out
+    lines = out.splitlines()
+    day_rows = lines[lines.index("Alerts per day (alerts from the combined score's validation "
+                                 "threshold)") + 2:][:6]  # fmt: skip
+    assert [r.split()[:2] for r in day_rows] == [
+        ["4", "validation"], ["5", "validation"], ["6", "validation"],
+        ["7", "test"], ["8", "test"], ["9", "test"],
+    ]  # fmt: skip
+    caught = {int(r.split()[0]): int(r.split()[5]) for r in day_rows}
+    assert caught[5] == 25 and caught[8] == 25  # both attack days fully caught
 
 
 def test_dataset_best_ranks():

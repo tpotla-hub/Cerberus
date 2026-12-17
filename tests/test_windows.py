@@ -188,6 +188,21 @@ def test_lanl_periods_split_post_baseline_days_in_half():
     assert splits == ["baseline"] * 3 + ["validation"] * 3 + ["test"] * 4
 
 
+def test_lanl_periods_use_an_explicit_validation_end_day():
+    con = events_db([event(t=d * DAY + 5) for d in range(2, 12)])  # days 2..11
+    p = periods_for(con, "lanl", baseline_days=3, validation_end_day=6)
+    assert (p.baseline_end_day, p.validation_end_day) == (5, 7)
+    splits = [p.split_of(datetime(1970, 1, 1 + d)) for d in range(2, 12)]
+    assert splits == ["baseline"] * 3 + ["validation"] * 2 + ["test"] * 5
+
+
+@pytest.mark.parametrize("end_day", [4, 11, 12])  # no validation day / no test day
+def test_lanl_validation_end_day_must_leave_both_splits(end_day):
+    con = events_db([event(t=d * DAY + 5) for d in range(2, 12)])
+    with pytest.raises(ValueError, match="validation_end_day"):
+        periods_for(con, "lanl", baseline_days=3, validation_end_day=end_day)
+
+
 def test_lanl_periods_need_two_post_baseline_days():
     con = events_db([event(t=d * DAY) for d in range(4)])
     with pytest.raises(ValueError, match="at least 2"):

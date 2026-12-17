@@ -6,8 +6,9 @@ LANL and OTRF go through the same SQL. Events with no user (after the process GU
 backfill) are left out.
 
 Split, by window start:
-  LANL: 'baseline' = the first ``baseline_days`` days of the slice; the remaining days
-        split 50/50 by time into 'validation' and 'test'.
+  LANL: 'baseline' = the first ``baseline_days`` days of the slice. 'validation' runs
+        through ``scoring.validation_end_day`` (inclusive) and 'test' is the rest; when
+        it is unset, the post-baseline days split 50/50 by time.
   OTRF: 'all' (no benign period; everything is the fit set: approved 2026-12-16).
 
 Rarity (rare processes, rare event types) is measured on the fit set: baseline-period
@@ -251,8 +252,15 @@ class Periods:
         return "validation" if day < self.validation_end_day else "test"
 
 
-def periods_for(con: duckdb.DuckDBPyConnection, source: str, baseline_days: int) -> Periods:
-    """LANL: baseline = first ``baseline_days`` days; the rest split 50/50 by time."""
+def periods_for(
+    con: duckdb.DuckDBPyConnection,
+    source: str,
+    baseline_days: int,
+    validation_end_day: int | None = None,
+) -> Periods:
+    """LANL: baseline = first ``baseline_days`` days; validation runs through
+    ``validation_end_day`` (inclusive) and test is the rest. Without it, the
+    post-baseline days split 50/50 by time."""
     if source != "lanl":
         return Periods(fit_end=FIT_ALL)
     first, last = con.execute(
@@ -268,10 +276,19 @@ def periods_for(con: duckdb.DuckDBPyConnection, source: str, baseline_days: int)
             f"LANL slice has {post_days} day(s) after the {baseline_days}-day baseline; "
             "need at least 2 to split into validation and test"
         )
+    if validation_end_day is None:
+        test_start = baseline_end + post_days // 2
+    else:
+        test_start = validation_end_day + 1
+        if not baseline_end < test_start <= last:
+            raise ValueError(
+                f"validation_end_day {validation_end_day} must leave at least one validation "
+                f"day (from day {baseline_end}) and one test day (up to day {last})"
+            )
     return Periods(
         fit_end=datetime(1970, 1, 1) + timedelta(days=baseline_end),
         baseline_end_day=baseline_end,
-        validation_end_day=baseline_end + post_days // 2,
+        validation_end_day=test_start,
         first_day=first,
         last_day=last,
     )

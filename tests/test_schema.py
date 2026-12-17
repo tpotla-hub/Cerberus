@@ -69,6 +69,7 @@ def test_default_config_loads():
     s = load_settings()
     assert 0 < s.lanl.user_sample_rate < 1
     assert s.lanl.baseline_days == 7
+    assert s.scoring.validation_end_day == 11  # approved 2026-12-17: validation days 7..11
     assert s.paths.processed_lanl.is_absolute()
 
 

@@ -42,6 +42,8 @@ default_weight = 0.5                        # used where there are no labels to 
 feature_set = "all"                         # feature set behind the alerts: all | no_shares
 otrf_alert_quantile = 0.90                  # OTRF: alert on the top 10% of windows
 min_split_share = 0.20                      # stop if a LANL split holds less than this share of red-team events
+validation_end_day = 11                     # LANL: validation = days 7..11, test = 12..29 (approved 2026-12-17;
+                                            # chosen from red-team counts per day only, before any model result)
 max_gap_windows = 1                         # alerts at most this many windows apart join one incident
 
 [sources.lanl]

@@ -68,6 +68,9 @@ class ScoringRun:
     periods: Periods
     user_origin: dict[str, int]
     machine_dropped: tuple[int, int] = (0, 0)  # (events, windows)
+    # LANL: baseline windows left out of the fit because they hold red-team events,
+    # as (windows, red-team events)
+    fit_excluded: tuple[int, int] = (0, 0)
     split_labeled: dict[str, int] = field(default_factory=dict)
     # LANL: per variant, (validation result at its own threshold, test result at it)
     variants: dict[str, tuple[AtThreshold, AtThreshold]] = field(default_factory=dict)
@@ -123,7 +126,7 @@ def run_scoring(
     sc = settings.scoring
     if sc.feature_set not in FEATURE_SETS:
         raise ValueError(f"unknown feature_set {sc.feature_set!r}; one of {list(FEATURE_SETS)}")
-    periods = periods_for(con, source, settings.lanl.baseline_days)
+    periods = periods_for(con, source, settings.lanl.baseline_days, sc.validation_end_day)
     windows = build_windows(con, source, settings.features, periods)
     if windows.empty:
         raise ValueError(f"no {source} windows to score")
@@ -134,9 +137,12 @@ def run_scoring(
         counts = split_labeled_counts(windows)
         check_split_balance(counts, sc.min_split_share)  # before any fitting or tuning
         fit_mask = ((windows["split"] == "baseline") & (windows["n_labeled"] == 0)).to_numpy()
+        excl = (windows["split"] == "baseline") & (windows["n_labeled"] > 0)
+        fit_excluded = (int(excl.sum()), int(windows.loc[excl, "n_labeled"].sum()))
     else:
         counts = {}
         fit_mask = np.ones(len(windows), dtype=bool)
+        fit_excluded = (0, 0)
 
     lab = windows["n_labeled"]
     val, test = windows["split"] == "validation", windows["split"] == "test"
@@ -201,6 +207,7 @@ def run_scoring(
         periods=periods,
         user_origin=origin,
         machine_dropped=dropped,
+        fit_excluded=fit_excluded,
         **run_kw,
     )
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import duckdb
@@ -112,6 +113,26 @@ def report_otrf(run: ScoringRun, settings: Settings, raw_otrf: Path) -> None:
     print(f"  not covered by combined: {', '.join(missed) if missed else 'none'}")
 
 
+def _alerts_per_day(run: ScoringRun) -> None:
+    """Alerts and red-team events caught per day, validation and test days only."""
+    w = run.windows[run.windows["split"].isin(["validation", "test"])].copy()
+    w["day"] = (w["window_start"] - datetime(1970, 1, 1)).dt.days
+    w["alerted"] = w["window_id"].isin(set(run.alerts["window_id"]))
+    w["caught"] = w["n_labeled"].where(w["alerted"], 0)
+    per_day = w.groupby(["day", "split"], sort=True).agg(
+        windows=("window_id", "size"),
+        alerts=("alerted", "sum"),
+        redteam=("n_labeled", "sum"),
+        caught=("caught", "sum"),
+    )
+    print("\nAlerts per day (alerts from the combined score's validation threshold)")
+    print(f"  {'day':>3} {'split':<10} {'windows':>8} {'alerts':>7} {'red-team':>8} {'caught':>7}")
+    for (day, split), r in per_day.iterrows():
+        print(
+            f"  {day:>3} {split:<10} {r.windows:>8,} {r.alerts:>7,} {r.redteam:>8,} {r.caught:>7,}"
+        )
+
+
 def report_lanl(run: ScoringRun, settings: Settings) -> None:
     sc = settings.scoring
     p = run.periods
@@ -126,6 +147,19 @@ def report_lanl(run: ScoringRun, settings: Settings) -> None:
     print(
         "Red-team events per split  "
         + ", ".join(f"{k} {v:,} ({v / total:.0%})" for k, v in run.split_labeled.items())
+    )
+    split_rule = (
+        f"validation_end_day = {sc.validation_end_day} (config)"
+        if sc.validation_end_day is not None
+        else "post-baseline days split 50/50"
+    )
+    print(f"Split rule     {split_rule}")
+    n_win, n_ev = run.fit_excluded
+    base_ev = run.split_labeled.get("baseline", 0)
+    print(
+        f"Baseline fit   {run.n_fit:,} windows; left out {n_win:,} baseline windows holding "
+        f"{n_ev:,} of {base_ev:,} baseline-day red-team events"
+        + (" (all of them)" if n_ev == base_ev else " (NOT ALL: check)")
     )
     weights = ", ".join(f"{fs} {w:.2f}" for fs, w in run.weights.items())
     print(
@@ -149,6 +183,7 @@ def report_lanl(run: ScoringRun, settings: Settings) -> None:
             f"{_pct(test.recall):>7} {_pct(test.precision):>9} "
             f"{_pct(test.volume_reduction):>9}   {_pct(val.recall):>10} {_pct(val.precision):>9}"
         )
+    _alerts_per_day(run)
     print(
         f"\nAlerts written  {len(run.alerts):,} (validation + test), "
         f"{len(run.incidents):,} incidents"
