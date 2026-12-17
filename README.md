@@ -44,6 +44,17 @@ of red-team events and reported on test days. **OTRF results are a coverage chec
 detection performance:** OTRF has no benign period, so its models are fit on the windows
 they score, and labels are dataset-level only.
 
+**LANL split.** The baseline is days 0–6, validation is days 7–11 and test is days 12–29
+(`scoring.validation_end_day = 11`). The boundary was chosen from red-team event counts
+per day only, before any model was run, so that validation and test each hold at least
+20% of red-team events. A 50/50 split by days would have put 85% of them in validation.
+
+**Known limitation: short baseline.** Red-team activity starts on day 1 of the LANL data,
+so only one clean day exists before it, and the 7-day baseline overlaps the attack. Baseline
+windows that contain red-team events are left out of the fit (the report prints how many),
+but the baseline still includes days on which the red team was active. Any attacker activity
+the red-team file doesn't label would be learned as normal.
+
 ## Triage agent (milestone 3)
 
 ```bash
