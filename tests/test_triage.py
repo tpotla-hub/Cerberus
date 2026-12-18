@@ -49,6 +49,13 @@ def test_load_cases_alerted_then_one_eval_only_per_dataset():
     assert cases[1].windows[0]["window_id"] == "wa1"  # the dataset's top window
 
 
+def test_load_cases_filters_alerted_by_incident_id():
+    con = _world()
+    assert [c.kind for c in load_cases(con, "otrf", [])] == ["eval_only", "eval_only"]
+    picked = load_cases(con, "otrf", ["otrf-I00001"])
+    assert picked[0].case_id == "otrf-I00001"
+
+
 def test_risk_signals_from_windows_and_user():
     con = _world()
     bob = next(c for c in load_cases(con, "otrf") if c.user == "bob")

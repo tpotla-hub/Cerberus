@@ -60,12 +60,19 @@ def _rows(con: duckdb.DuckDBPyConnection, sql: str, params: list) -> list[dict]:
     return [dict(zip(cols, r, strict=True)) for r in rel.fetchall()]
 
 
-def load_cases(con: duckdb.DuckDBPyConnection, source: str) -> list[Case]:
-    """Alerted incidents of ``source``, then (OTRF only) one eval-only case per dataset."""
+def load_cases(
+    con: duckdb.DuckDBPyConnection, source: str, incident_ids: list[str] | None = None
+) -> list[Case]:
+    """Alerted incidents of ``source``, then (OTRF only) one eval-only case per dataset.
+
+    ``incident_ids`` restricts the alerted incidents to those IDs (eval-only cases are
+    still added for OTRF)."""
     cases: list[Case] = []
-    incidents = _rows(
-        con, "SELECT * FROM incidents WHERE source = ? ORDER BY incident_id", [source]
-    )
+    where, params = "source = ?", [source]
+    if incident_ids is not None:
+        where += " AND incident_id IN (SELECT unnest(?))"
+        params.append(incident_ids)
+    incidents = _rows(con, f"SELECT * FROM incidents WHERE {where} ORDER BY incident_id", params)
     for inc in incidents:
         windows = _rows(
             con,

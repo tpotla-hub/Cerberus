@@ -29,3 +29,28 @@ def test_sample_is_seeded_and_per_kind():
     assert a == ev.sample_cases(cases, "alerted", 3, 7)
     assert len(a) == 3 and all(c.kind == "alerted" for c in a)
     assert len(ev.sample_cases(cases, "eval_only", None, 7)) == 10
+
+
+def test_stratified_sample_is_seeded_and_balanced():
+    labeled = {f"lanl-I{i:05d}": i % 5 == 0 for i in range(100)}
+    ids = ev.sample_stratified(labeled, 4, 6, 7)
+    assert ids == ev.sample_stratified(labeled, 4, 6, 7)
+    assert ids == sorted(ids) and len(set(ids)) == 10
+    assert sum(labeled[i] for i in ids) == 4
+    assert ids != ev.sample_stratified(labeled, 4, 6, 8)
+    # asking for more than the pool returns the whole pool
+    assert len(ev.sample_stratified(labeled, 50, 0, 7)) == 20
+
+
+def test_labeled_incidents_flags_any_red_team_window():
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("CREATE TABLE alerts (incident_id VARCHAR, window_id VARCHAR, source VARCHAR)")
+    con.execute("CREATE TABLE windows (window_id VARCHAR, n_labeled BIGINT)")
+    con.execute(
+        "INSERT INTO alerts VALUES ('I1','w1','lanl'),('I1','w2','lanl'),('I2','w3','lanl'),"
+        "('I3','w4','otrf')"
+    )
+    con.execute("INSERT INTO windows VALUES ('w1',0),('w2',3),('w3',0),('w4',1)")
+    assert ev.labeled_incidents(con, "lanl") == {"I1": True, "I2": False}

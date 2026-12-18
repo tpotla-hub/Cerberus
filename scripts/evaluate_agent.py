@@ -2,6 +2,7 @@
 
   uv run python scripts/evaluate_agent.py --source otrf --n-alerted 2 --n-eval-only 3
   uv run python scripts/evaluate_agent.py --source lanl     # once LANL data is scored
+  uv run python scripts/evaluate_agent.py --source lanl --n-redteam 20 --n-other 20 --budget 0.5
 
 Uses the backend in config/default.toml (local Ollama by default). The Claude API is
 used only with CERBERUS_LLM_BACKEND=anthropic and CERBERUS_ALLOW_API=1.
@@ -47,6 +48,25 @@ def sample_cases(cases: list[Case], kind: str, n: int | None, seed: int) -> list
     if n is None or n >= len(pool):
         return pool
     return sorted(random.Random(f"{seed}:{kind}").sample(pool, n), key=lambda c: c.case_id)
+
+
+def labeled_incidents(con: duckdb.DuckDBPyConnection, source: str) -> dict[str, bool]:
+    """incident_id -> whether any of its alerted windows holds a red-team event (harness only)."""
+    rows = con.execute(
+        "SELECT a.incident_id, bool_or(w.n_labeled > 0) FROM alerts a "
+        "JOIN windows w USING (window_id) WHERE a.source = ? GROUP BY 1 ORDER BY 1",
+        [source],
+    ).fetchall()
+    return {i: bool(lab) for i, lab in rows}
+
+
+def sample_stratified(labeled: dict[str, bool], n_red: int, n_other: int, seed: int) -> list[str]:
+    """Seeded sample of n_red red-team and n_other other incident IDs, sorted."""
+    out = []
+    for name, flag, n in (("redteam", True, n_red), ("other", False, n_other)):
+        pool = sorted(i for i, lab in labeled.items() if lab == flag)
+        out += pool if n >= len(pool) else random.Random(f"{seed}:{name}").sample(pool, n)
+    return sorted(out)
 
 
 def expected_techniques(settings: Settings, attack: AttackIndex) -> dict[str, set[str]]:
@@ -183,9 +203,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--source", choices=["otrf", "lanl"], required=True)
     ap.add_argument("--n-alerted", type=int, default=None, help="alerted incidents (default all)")
     ap.add_argument("--n-eval-only", type=int, default=None, help="OTRF eval-only cases (all)")
+    ap.add_argument("--n-redteam", type=int, default=None, help="LANL: red-team incidents")
+    ap.add_argument("--n-other", type=int, default=None, help="LANL: incidents without red team")
+    ap.add_argument("--budget", type=float, default=None, help="run cap in USD (config default)")
     ap.add_argument("--seed", type=int, default=settings.eval.seed)
     ap.add_argument("--no-cache", action="store_true", help="don't read or write the LLM cache")
     args = ap.parse_args(argv)
+    stratified = args.n_redteam is not None or args.n_other is not None
+    if stratified and (args.source != "lanl" or args.n_alerted is not None):
+        ap.error("--n-redteam/--n-other are LANL only and replace --n-alerted")
 
     llm_cfg = settings.llm.with_env(os.environ)
     processed = {"otrf": settings.paths.processed_otrf, "lanl": settings.paths.processed_lanl}
@@ -208,11 +234,17 @@ def main(argv: list[str] | None = None) -> int:
     create_agent_views(con)
     attack = AttackIndex.load(attack_path)
 
-    all_cases = load_cases(con, args.source)
+    if stratified:
+        labeled_all = labeled_incidents(con, args.source)
+        n_rt_all = sum(labeled_all.values())
+        ids = sample_stratified(labeled_all, args.n_redteam or 0, args.n_other or 0, args.seed)
+        all_cases = load_cases(con, args.source, ids)
+    else:
+        all_cases = load_cases(con, args.source)
     if not all_cases:
         print(f"No {args.source} incidents: run scripts/evaluate_scoring.py first.")
         return 1
-    cases = sample_cases(all_cases, "alerted", args.n_alerted, args.seed)
+    cases = sample_cases(all_cases, "alerted", None if stratified else args.n_alerted, args.seed)
     if args.source == "otrf":
         cases += sample_cases(all_cases, "eval_only", args.n_eval_only, args.seed)
 
@@ -225,7 +257,7 @@ def main(argv: list[str] | None = None) -> int:
     llm = LLMGateway(
         backend,
         price_for(llm_cfg, backend),
-        llm_cfg.run_budget_usd,
+        llm_cfg.run_budget_usd if args.budget is None else args.budget,
         run_id,
         PROMPT_VERSION,
         cache_dir=None if args.no_cache else settings.paths.llm_cache,
@@ -245,6 +277,12 @@ def main(argv: list[str] | None = None) -> int:
         f"max {settings.agent.max_tool_calls} tool calls"
     )
     sample = f"Sample (seed {args.seed}) {n_run['alerted']} of {n_all['alerted']} alerted incidents"
+    if stratified:
+        n_rt = sum(any(w["n_labeled"] > 0 for w in c.windows) for c in cases)
+        sample = (
+            f"Sample (seed {args.seed}, stratified) {n_rt} of {n_rt_all} red-team + "
+            f"{len(cases) - n_rt} of {len(labeled_all) - n_rt_all} other alerted incidents"
+        )
     if args.source == "otrf":
         sample += f", {n_run['eval_only']} of {n_all['eval_only']} eval-only cases"
     print(sample)
