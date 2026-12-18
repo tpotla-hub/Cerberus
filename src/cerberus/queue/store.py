@@ -24,7 +24,10 @@ from datetime import UTC, datetime
 import duckdb
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from cerberus.db import ensure_table
+from cerberus.agent.tools import create_agent_views
+from cerberus.config import Settings
+from cerberus.db import create_events_view, ensure_table
+from cerberus.features.users import resolve_users
 from cerberus.policy.autoclose import POLICY_VERSION, QUEUE
 from cerberus.schema import insert_sql
 
@@ -134,6 +137,29 @@ def ensure_decisions(con: duckdb.DuckDBPyConnection) -> None:
         "QUALIFY row_number() OVER (PARTITION BY incident_id "
         "ORDER BY decided_at DESC, decision_id DESC) = 1"
     )
+
+
+def connect(settings: Settings, source: str | None = None) -> duckdb.DuckDBPyConnection:
+    """Open the database; with ``source``, also create that source's label-free event views.
+
+    Callers should close the connection soon: DuckDB lets only one process write at a time,
+    so a long-lived connection would block the scoring and agent scripts.
+    """
+    con = duckdb.connect(str(settings.paths.database))
+    if source is not None:
+        dirs = {"lanl": settings.paths.processed_lanl, "otrf": settings.paths.processed_otrf}
+        create_events_view(con, [dirs[source]])
+        resolve_users(con)
+        create_agent_views(con)
+    return con
+
+
+def incident_source(con: duckdb.DuckDBPyConnection, incident_id: str) -> str | None:
+    """The incident's source, used to pick its event files (never shown to the analyst)."""
+    rows = con.execute(
+        "SELECT source FROM incidents WHERE incident_id = ?", [incident_id]
+    ).fetchall()
+    return rows[0][0] if rows else None
 
 
 def _rows(con: duckdb.DuckDBPyConnection, sql: str, params: list | None = None) -> list[dict]:
