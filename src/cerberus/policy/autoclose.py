@@ -23,6 +23,8 @@ from dataclasses import dataclass
 
 from cerberus.config import PolicyConfig
 
+POLICY_VERSION = "autoclose-v1"  # recorded with each analyst decision
+
 AUTO_CLOSE = "auto_close"
 QUEUE = "queue"
 EVAL_ONLY = "eval_only"
