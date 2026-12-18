@@ -62,6 +62,7 @@ ollama pull llama3.2:3b
 ollama create cerberus-llama3.2-3b -f config/ollama/cerberus-llama3.2-3b.Modelfile
 uv run python scripts/download_attack.py                  # MITRE ATT&CK v20.1 into data/attack/
 uv run python scripts/evaluate_agent.py --source otrf --n-alerted 2 --n-eval-only 3
+uv run python scripts/evaluate_agent.py --source lanl --n-redteam 20 --n-other 20 --budget 0.5
 ```
 
 A hand-written tool loop (no agent framework) reads one incident, calls at most six
@@ -79,3 +80,27 @@ its estimated spend passes `llm.run_budget_usd` (default $1).
 `theshire.local`) hint that the data comes from an attack lab. Host names are kept because
 they are real evidence, so an LLM may lean on them; OTRF agent numbers are a coverage
 check, not detection performance. LANL has no such hint.
+
+## Analyst queue (milestone 4)
+
+```bash
+uv run streamlit run src/cerberus/queue/app.py      # opens http://localhost:8501
+```
+
+A local Streamlit page lists every incident the policy queued: the latest agent verdict per
+incident, with risk-flagged incidents first and then by anomaly score. Each incident shows
+the agent's verdict, confidence, rationale, ATT&CK techniques, risk signals, the events
+the agent cited and the incident's other events. The analyst can **approve** the verdict,
+**override** it (choose another verdict; a reason code is required), or **escalate** it,
+and can add a note to any of these.
+
+Every decision is appended to the `decisions` table in `data/cerberus.duckdb`, with UTC
+timestamps, seconds on the incident, the analyst name (`CERBERUS_ANALYST`, or the OS
+user), and the model, prompt and policy versions. Rows are never changed; deciding again
+adds a row, and the `current_decisions` view holds the latest one per incident.
+
+To avoid biasing the analyst, the page never shows ground-truth labels, the OTRF dataset
+or the source, or whether the policy would have auto-closed the incident (in shadow mode)
+or picked it for the audit sample. Those flags are stored with each decision for
+evaluation only. The app opens short-lived database connections, so scoring and agent
+runs can still write while it is open; if one holds the lock, the page says so.
