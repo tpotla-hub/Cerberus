@@ -79,14 +79,23 @@ def queue_label(r: dict) -> str:
     return f"{VERDICT_ICON.get(r['verdict'], '⚪')} {r['incident_id']}  {r['user']}{conf}{done}"
 
 
+def next_incident(ids: list[str], current: str) -> str | None:
+    """The incident after ``current`` in queue order; the one before it if it is last."""
+    i = ids.index(current)
+    if i + 1 < len(ids):
+        return ids[i + 1]
+    return ids[i - 1] if i > 0 else None
+
+
 def events_frame(rows: list[dict]) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=list(store.EVENT_COLUMNS)).drop(columns=["event_id"])
 
 
-def decision_form(item: dict) -> None:
+def decision_form(item: dict, next_id: str | None) -> None:
+    """The decision form. After a save, the queue moves on to ``next_id``."""
     iid = item["incident_id"]
     opened = st.session_state.setdefault("opened_at", {}).setdefault(iid, datetime.now(UTC))
-    st.subheader("Decision")
+    st.subheader(f"Decision on {iid}")
     agent = item["verdict"]
     with st.form(f"decide-{iid}", clear_on_submit=True):
         action = st.radio(
@@ -108,7 +117,7 @@ def decision_form(item: dict) -> None:
             key=f"reason-{iid}",
         )
         note = st.text_area("Note (optional)", max_chars=store.NOTE_MAX, key=f"note-{iid}")
-        submitted = st.form_submit_button("Save decision", type="primary")
+        submitted = st.form_submit_button(f"Save decision on {iid}", type="primary")
     if not submitted:
         return
     try:
@@ -136,11 +145,13 @@ def decision_form(item: dict) -> None:
         f"Saved {d.action} on {iid} ({d.final_verdict or 'no final verdict'}, "
         f"{d.seconds_on_alert:.0f}s)."
     )
-    st.session_state.pop("selected", None)
+    # Move on to the next incident in the list, never back to the top: the analyst is
+    # scrolled down at the form and must not land on another incident's form unawares.
+    st.session_state["goto"] = next_id
     st.rerun()
 
 
-def detail(item: dict) -> None:
+def detail(item: dict, next_id: str | None) -> None:
     st.header(f"{item['incident_id']} — {item['user']}")
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Agent verdict", item["verdict"] or f"none ({item['status']})")
@@ -177,7 +188,7 @@ def detail(item: dict) -> None:
                 pd.DataFrame([{"feature": k, "value": str(v)} for k, v in features.items()]),
                 hide_index=True,
             )
-    decision_form(item)
+    decision_form(item, next_id)
 
 
 def main() -> None:
@@ -196,6 +207,7 @@ def main() -> None:
         st.error(BUSY)
         return
     if flash := st.session_state.pop("flash", None):
+        st.toast(flash, icon="✅")  # floats on screen whatever the scroll position
         st.success(flash)
     st.sidebar.title("Analyst queue")
     st.sidebar.caption(f"{len(queue)} incidents · analyst {store.default_analyst()}")
@@ -204,6 +216,9 @@ def main() -> None:
         return
     ids = [r["incident_id"] for r in queue]
     by_id = {r["incident_id"]: r for r in queue}
+    goto = st.session_state.pop("goto", None)
+    if goto in by_id:
+        st.session_state["selected"] = goto
     if st.session_state.get("selected") not in by_id:
         st.session_state["selected"] = ids[0]
     selected = st.sidebar.radio(
@@ -212,7 +227,8 @@ def main() -> None:
         key="selected",
         format_func=lambda i: queue_label(by_id[i]),
     )
-    detail(by_id[selected])
+    detail(by_id[selected], next_incident(ids, selected))
 
 
-main()
+if __name__ == "__main__":  # streamlit runs the script as __main__
+    main()

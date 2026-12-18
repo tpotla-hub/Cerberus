@@ -116,3 +116,27 @@ def test_override_with_reason_and_escalate_are_logged(app):
         ("otrf-I00001", "escalate", "benign", None, None, None),
     ]
     assert any("empty" in i.value for i in at.info)
+
+
+def test_after_a_save_the_queue_moves_to_the_next_incident_not_the_top(app):
+    # Regression: the selection reset to the top of the queue after a save, so with
+    # "Show decided" on the next Save landed on the same incident again.
+    at, db = app
+    at.sidebar.toggle[0].set_value(True).run()
+    assert at.sidebar.radio[0].value == "otrf-I00002"
+    at.button[0].click().run()
+    assert at.sidebar.radio[0].value == "otrf-I00001"
+    assert [t.value for t in at.toast] == ["Saved approve on otrf-I00002 (suspicious, 0s)."]
+    assert at.button[0].label == "Save decision on otrf-I00001"
+    at.button[0].click().run()
+    with duckdb.connect(str(db)) as con:
+        rows = con.execute("SELECT incident_id FROM decisions ORDER BY decided_at").fetchall()
+    assert rows == [("otrf-I00002",), ("otrf-I00001",)]
+
+
+def test_next_incident_order():
+    from cerberus.queue.app import next_incident
+
+    assert next_incident(["a", "b", "c"], "a") == "b"
+    assert next_incident(["a", "b", "c"], "c") == "b"
+    assert next_incident(["a"], "a") is None
