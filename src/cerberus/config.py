@@ -120,6 +120,25 @@ class EvalConfig(BaseModel):
     seed: int
 
 
+class FeedbackConfig(BaseModel):
+    seed: int
+    model: str
+    budget_usd: float = Field(gt=0)
+    n_val_redteam: int = Field(ge=0)
+    n_val_other: int = Field(ge=0)
+    n_test_redteam: int = Field(ge=0)
+    n_test_other: int = Field(ge=0)
+    known_admin_min_days: int = Field(ge=1)
+    n_examples: int = Field(ge=0)
+    time_base_s: float = Field(ge=0)
+    time_per_event_s: float = Field(ge=0)
+    time_max_events: int = Field(ge=0)
+    time_summary_factor: float = Field(gt=0, le=1)
+    agreement_rate: float = Field(gt=0, le=1)
+    agreement_window: int = Field(ge=1)
+    confidence_grid_min: float = Field(ge=0, lt=1)
+
+
 class Settings(BaseModel):
     paths: Paths
     lanl: LanlConfig
@@ -132,6 +151,7 @@ class Settings(BaseModel):
     agent: AgentConfig
     policy: PolicyConfig
     eval: EvalConfig
+    feedback: FeedbackConfig
 
 
 def load_settings(path: Path = DEFAULT_CONFIG, root: Path = REPO_ROOT) -> Settings:

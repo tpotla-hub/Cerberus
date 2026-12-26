@@ -83,3 +83,22 @@ watch_list = []                     # extra accounts that always get a person
 
 [eval]
 seed = 20261218                     # fixed sample of incidents for evaluate_agent.py
+
+[feedback]                          # milestone 6: simulated analyst, retune, one loop (approved 2026-12-26)
+seed = 20261226                     # sample and example selection
+model = "claude-haiku-5-5"          # the loop's agent model (anthropic backend, needs CERBERUS_ALLOW_API=1)
+budget_usd = 0.25                   # hard cap for one whole loop run (every phase together)
+n_val_redteam = 20                  # validation-day sample (feeds the simulated analyst and the retune)
+n_val_other = 20
+n_test_redteam = 20                 # fixed test-day sample (before/after agent and policy metrics)
+n_test_other = 20
+known_admin_min_days = 2            # known_admin_task: every (user, dst_host) pair seen on >= this many
+                                    # distinct earlier days
+n_examples = 4                      # worked examples in the triage-v3 prompt
+time_base_s = 30.0                  # simulated analyst time: base + per event (capped), x factor with summary
+time_per_event_s = 2.0
+time_max_events = 50
+time_summary_factor = 0.6
+agreement_rate = 0.98               # design: auto-close turns on at 98% analyst agreement ...
+agreement_window = 200              # ... over the last 200 would-auto-close decisions
+confidence_grid_min = 0.50          # refit searches thresholds from here to 0.99 in steps of 0.01
