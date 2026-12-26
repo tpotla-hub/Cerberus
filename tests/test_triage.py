@@ -112,3 +112,18 @@ def test_budget_stop_sends_the_rest_to_the_queue_unsent():
     assert rows[1].error == "not sent to the LLM" and rows[1].llm_calls == 0
     assert all(r.policy_action == "queue" for r in rows)
     assert backend.requests == []
+
+
+def test_loop_runs_write_their_own_table_and_examples_reach_the_system_prompt():
+    con = _world()
+    cases = load_cases(con, "otrf", ["otrf-I00001"])[:1]
+    be = FakeBackend([[submit("suspicious", 0.5)]])
+    llm = gateway(be, prompt_version="triage-v3")
+    rows = triage(con, cases, llm, attack_index(), SETTINGS, examples="EXAMPLES", table="lv")
+    assert rows[0].prompt_version == "triage-v3"
+    assert con.execute("SELECT count(*) FROM lv").fetchall() == [(1,)]
+    tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+    assert "verdicts" not in tables
+    assert be.requests[0].system.endswith("EXAMPLES")
+    triage(con, cases, gateway(FakeBackend([[submit()]])), attack_index(), SETTINGS, table=None)
+    assert con.execute("SELECT count(*) FROM lv").fetchall() == [(1,)]

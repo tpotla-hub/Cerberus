@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict
 from cerberus.agent.attack import AttackIndex
 from cerberus.agent.cases import Case, build_card, prepare
 from cerberus.agent.llm import LLMGateway
-from cerberus.agent.loop import PROMPT_VERSION, AgentResult, run_agent
+from cerberus.agent.loop import AgentResult, run_agent
 from cerberus.agent.tools import ToolContext
 from cerberus.config import Settings
 from cerberus.db import ensure_table
@@ -99,7 +99,7 @@ def verdict_row(
         policy_reasons=list(dec.reasons),
         backend=llm.backend.name,
         model=llm.backend.model,
-        prompt_version=PROMPT_VERSION,
+        prompt_version=llm.prompt_version,
         llm_calls=len(calls),
         input_tokens=sum(
             c.input_tokens + c.cache_read_tokens + c.cache_write_tokens for c in calls
@@ -117,6 +117,7 @@ def triage_case(
     attack: AttackIndex,
     settings: Settings,
     skip_reason: str | None = None,
+    examples: str | None = None,
 ) -> VerdictRow:
     """Prepare, run the agent (unless ``skip_reason``), apply the policy."""
     prepare(con, case, settings.policy)
@@ -127,7 +128,13 @@ def triage_case(
         ctx = ToolContext(con, attack, case.event_ids, case.start, case.end)
         card = build_card(case, ctx, settings.agent.card_events)
         res = run_agent(
-            card, ctx, llm, case.case_id, settings.agent.max_tool_calls, settings.llm.max_tokens
+            card,
+            ctx,
+            llm,
+            case.case_id,
+            settings.agent.max_tool_calls,
+            settings.llm.max_tokens,
+            examples,
         )
     dec = decide(
         PolicyInput(
@@ -152,22 +159,32 @@ def triage(
     attack: AttackIndex,
     settings: Settings,
     progress=None,
+    examples: str | None = None,
+    table: str | None = "verdicts",
 ) -> list[VerdictRow]:
-    """Triage every case; after a budget stop, the rest go to the queue unsent."""
+    """Triage every case; after a budget stop, the rest go to the queue unsent.
+
+    Rows go to ``table``: ``verdicts`` feeds the analyst queue; the feedback loop writes
+    ``loop_verdicts`` so its runs never reach the queue; None writes nothing (dry runs).
+    """
     rows: list[VerdictRow] = []
     stopped = False
     for i, case in enumerate(cases, 1):
-        row = triage_case(con, case, llm, attack, settings, "budget_stop" if stopped else None)
+        skip = "budget_stop" if stopped else None
+        row = triage_case(con, case, llm, attack, settings, skip, examples)
         stopped = stopped or row.status == "budget_stop"
         rows.append(row)
-        write_verdicts(con, [row])
+        if table:
+            write_verdicts(con, [row], table)
         if progress:
             progress(i, len(cases), row)
     return rows
 
 
-def write_verdicts(con: duckdb.DuckDBPyConnection, rows: list[VerdictRow]) -> None:
-    ensure_table(con, VerdictRow, "verdicts", "verdict_id")
-    sql = insert_sql(VerdictRow, "verdicts", replace=True)
+def write_verdicts(
+    con: duckdb.DuckDBPyConnection, rows: list[VerdictRow], table: str = "verdicts"
+) -> None:
+    ensure_table(con, VerdictRow, table, "verdict_id")
+    sql = insert_sql(VerdictRow, table, replace=True)
     for r in rows:
         con.execute(sql, [getattr(r, c) for c in VerdictRow.model_fields])
