@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 
+import duckdb
 import pytest
 from pydantic import ValidationError
 
@@ -126,3 +127,73 @@ def test_decision_model_has_no_label_column():
 def test_default_analyst_prefers_env():
     assert store.default_analyst({"CERBERUS_ANALYST": "tp"}) == "tp"
     assert store.default_analyst({})
+
+
+def _simulated(con, incident_id: str, at: datetime) -> store.AnalystDecision:
+    item = store.queue_item(con, incident_id)
+    row = store.AnalystDecision(
+        decision_id=f"D-sim-{incident_id}-{at:%H%M%S}",
+        incident_id=incident_id,
+        verdict_id=item["verdict_id"],
+        run_id="loop-test",
+        source="otrf",
+        analyst=store.SIMULATED_ANALYST,
+        action="override",
+        agent_verdict=item["verdict"],
+        agent_confidence=item["confidence"],
+        final_verdict="malicious",
+        reason_code="missed_lateral_movement",
+        would_auto_close=False,
+        audit_sample=False,
+        opened_at=at.replace(tzinfo=None),
+        decided_at=at.replace(tzinfo=None),
+        seconds_on_alert=0.0,
+        model="fake-model",
+        prompt_version="triage-v2",
+        policy_version=POLICY_VERSION,
+        is_simulated=True,
+    )
+    store.insert_decision(con, row)
+    return row
+
+
+def test_simulated_rows_never_replace_human_decisions_or_empty_the_queue(con):
+    store.record_decision(con, "otrf-I00001", "approve", OPENED, analyst="t", now=OPENED)
+    # A later simulated row on the same incident, and one on an undecided incident.
+    _simulated(con, "otrf-I00001", OPENED + timedelta(hours=1))
+    _simulated(con, "otrf-I00002", OPENED + timedelta(hours=1))
+    cur = con.execute("SELECT incident_id, analyst, action FROM current_decisions").fetchall()
+    assert cur == [("otrf-I00001", "t", "approve")]
+    sim = con.execute("SELECT incident_id FROM simulated_decisions ORDER BY 1").fetchall()
+    assert sim == [("otrf-I00001",), ("otrf-I00002",)]
+    # otrf-I00002 only has a simulated decision: it stays in the analyst's queue.
+    assert [r["incident_id"] for r in store.load_queue(con)] == ["otrf-I00002"]
+    item = store.queue_item(con, "otrf-I00001")
+    assert item["decided_action"] == "approve"
+
+
+def test_simulated_flag_and_analyst_name_must_agree(con):
+    with pytest.raises(ValueError, match="simulated"):
+        store.record_decision(con, "otrf-I00001", "approve", OPENED, analyst="simulated")
+    good = _simulated(con, "otrf-I00001", OPENED)
+    with pytest.raises(ValidationError, match="is_simulated"):
+        store.AnalystDecision(**{**good.model_dump(), "is_simulated": False})
+    with pytest.raises(ValidationError, match="is_simulated"):
+        store.AnalystDecision(**{**good.model_dump(), "analyst": "t"})
+
+
+def test_old_decisions_table_gets_is_simulated_in_place():
+    c = duckdb.connect()
+    old = {k: v for k, v in store.AnalystDecision.model_fields.items() if k != "is_simulated"}
+    cols = ", ".join(f'"{k}" VARCHAR' for k in old)
+    c.execute(f"CREATE TABLE decisions ({cols})")
+    c.execute(
+        f"INSERT INTO decisions VALUES ({', '.join('?' * len(old))})",
+        ["x"] * len(old),
+    )
+    store.ensure_decisions(c)
+    assert store.table_columns(c, "decisions") == list(store.AnalystDecision.model_fields)
+    assert c.execute("SELECT decision_id, is_simulated FROM decisions").fetchall() == [("x", False)]
+    assert c.execute("SELECT count(*) FROM current_decisions").fetchall() == [(1,)]
+    tables = {r[0] for r in c.execute("SHOW TABLES").fetchall()}
+    assert not any(t.startswith("decisions_old") for t in tables)

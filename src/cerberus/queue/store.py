@@ -11,7 +11,10 @@ What the analyst sees is deliberately limited:
   each decision for evaluation, never shown.
 
 The ``decisions`` table is append-only: rows are never updated or deleted. Deciding an
-incident again adds a row; ``current_decisions`` holds the latest row per incident.
+incident again adds a row; ``current_decisions`` holds the latest *human* row per
+incident. Rows from the simulated analyst (``is_simulated``, analyst ``simulated``) live
+in the same table but only ever appear in ``simulated_decisions``: they can never
+replace a person's decision, nor take an incident out of the queue.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from cerberus.agent.tools import create_agent_views
 from cerberus.config import Settings
-from cerberus.db import create_events_view, ensure_table
+from cerberus.db import create_events_view, ensure_table, table_columns
 from cerberus.features.users import resolve_users
 from cerberus.policy.autoclose import POLICY_VERSION, QUEUE
 from cerberus.schema import insert_sql
@@ -42,6 +45,7 @@ REASON_CODES = (
     "other",
 )
 NOTE_MAX = 2000
+SIMULATED_ANALYST = "simulated"
 ANALYST_ENV = "CERBERUS_ANALYST"
 EVENT_LIMIT = 200  # other (non-cited) events shown per incident
 
@@ -106,9 +110,12 @@ class AnalystDecision(BaseModel):
     model: str
     prompt_version: str
     policy_version: str
+    is_simulated: bool = False  # last column: added to existing tables in place
 
     @model_validator(mode="after")
     def _rules(self) -> AnalystDecision:
+        if self.is_simulated != (self.analyst == SIMULATED_ANALYST):
+            raise ValueError(f"is_simulated is set exactly when analyst is {SIMULATED_ANALYST!r}")
         if self.action not in ACTIONS:
             raise ValueError(f"unknown action {self.action!r}")
         if self.final_verdict is not None and self.final_verdict not in VERDICTS:
@@ -131,11 +138,33 @@ class AnalystDecision(BaseModel):
 
 
 def ensure_decisions(con: duckdb.DuckDBPyConnection) -> None:
+    """Create ``decisions`` and its views. A table from before ``is_simulated`` existed
+    gets the column added in place (default false), so no existing row is lost or changed
+    in any other way."""
+    cols = list(AnalystDecision.model_fields)
+    if table_columns(con, "decisions") == cols[:-1] and cols[-1] == "is_simulated":
+        con.execute("ALTER TABLE decisions ADD COLUMN is_simulated BOOLEAN NOT NULL DEFAULT false")
     ensure_table(con, AnalystDecision, "decisions", "decision_id")
-    con.execute(
-        "CREATE OR REPLACE VIEW current_decisions AS SELECT * FROM decisions "
+    latest = (
         "QUALIFY row_number() OVER (PARTITION BY incident_id "
         "ORDER BY decided_at DESC, decision_id DESC) = 1"
+    )
+    con.execute(
+        f"CREATE OR REPLACE VIEW current_decisions AS SELECT * FROM decisions "
+        f"WHERE NOT is_simulated {latest}"
+    )
+    con.execute(
+        f"CREATE OR REPLACE VIEW simulated_decisions AS SELECT * FROM decisions "
+        f"WHERE is_simulated {latest}"
+    )
+
+
+def insert_decision(con: duckdb.DuckDBPyConnection, row: AnalystDecision) -> None:
+    ensure_decisions(con)
+    data = row.model_dump()
+    con.execute(
+        insert_sql(AnalystDecision, "decisions"),
+        [data[c] for c in AnalystDecision.model_fields],
     )
 
 
@@ -283,6 +312,9 @@ def record_decision(
         raise ValueError(f"{incident_id} is not in the queue")
     v = v[0]
     decided_at = now or datetime.now(UTC)
+    analyst = analyst or default_analyst()
+    if analyst == SIMULATED_ANALYST:
+        raise ValueError("the simulated analyst writes through cerberus.feedback, not the queue")
     if action == "approve":
         final_verdict = v["verdict"]
     note = (note or "").strip() or None
@@ -292,7 +324,7 @@ def record_decision(
         verdict_id=v["verdict_id"],
         run_id=v["run_id"],
         source=v["source"],
-        analyst=analyst or default_analyst(),
+        analyst=analyst,
         action=action,
         agent_verdict=v["verdict"],
         agent_confidence=v["confidence"],
@@ -308,11 +340,7 @@ def record_decision(
         prompt_version=v["prompt_version"],
         policy_version=POLICY_VERSION,
     )
-    data = row.model_dump()
-    con.execute(
-        insert_sql(AnalystDecision, "decisions"),
-        [data[c] for c in AnalystDecision.model_fields],
-    )
+    insert_decision(con, row)
     return row
 
 
