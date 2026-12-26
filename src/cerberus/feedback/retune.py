@@ -253,7 +253,8 @@ def _example_payload(con: duckdb.DuckDBPyConnection, d: AnalystDecision, info: d
         "AND event_id IN (SELECT unnest(?)) GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5",
         [info["start"], info["end"], list(info["event_ids"])],
     ).fetchall()
-    texts = [t for t, _ in types] + list(w.get("top_features") or [])
+    top_features = [] if w.get("top_features") is None else [str(f) for f in w["top_features"]]
+    texts = [t for t, _ in types] + top_features
     if injection_hits(texts):
         return None  # untrusted text that tries to instruct: never used as an example
     n_windows = con.execute(
@@ -264,7 +265,7 @@ def _example_payload(con: duckdb.DuckDBPyConnection, d: AnalystDecision, info: d
             "n_windows": int(n_windows),
             "n_events": int(info["n_events"]),
             "max_anomaly_score": round(float(w["anomaly_score"]), 3),
-            "top_features": [clean(f, 60) for f in (w.get("top_features") or [])],
+            "top_features": [clean(f, 60) for f in top_features],
             "window_features": _features(w),
             "event_types": [{"type": clean(t, 60), "n": int(n)} for t, n in types],
         },

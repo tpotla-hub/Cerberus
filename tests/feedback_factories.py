@@ -67,6 +67,7 @@ def lanl_world() -> tuple[duckdb.DuckDBPyConnection, dict[str, str]]:
                 n_labeled=sum(e["label"] for e in evs),
                 technique_ids=[],
                 anomaly_score=0.9,
+                top_features=["n_events", "n_dst_hosts"],  # arrays come back from DuckDB
             )
         )
     # A quiet validation window per user so threshold sweeps see non-alerted windows too.
