@@ -118,15 +118,27 @@ def load_cases(
     return cases
 
 
-def scan_injection(con: duckdb.DuckDBPyConnection, event_ids: list[str]) -> list[str]:
-    """Injection patterns found in any agent-visible text field of the case's events."""
+def scan_injection(
+    con: duckdb.DuckDBPyConnection,
+    event_ids: list[str],
+    start: datetime | None = None,
+    end: datetime | None = None,
+) -> list[str]:
+    """Injection patterns found in any agent-visible text field of the case's events.
+
+    ``start``/``end`` (the case's span, which holds all its events) let DuckDB skip Parquet
+    row groups; without them a LANL case scans every event.
+    """
     if not event_ids:
         return []
     raw_fields = ", ".join(f"json_extract_string(raw, '$.{k}')" for k in RAW_WHITELIST)
+    span, params = "", [event_ids]
+    if start is not None and end is not None:
+        span, params = "timestamp BETWEEN ? AND ? AND ", [start, end, event_ids]
     rows = con.execute(
         "SELECT user, src_host, dst_host, event_type, process, command_line, "
-        f"{raw_fields} FROM agent_events WHERE event_id IN (SELECT unnest(?))",
-        [event_ids],
+        f"{raw_fields} FROM agent_events WHERE {span}event_id IN (SELECT unnest(?))",
+        params,
     ).fetchall()
     return injection_hits(v for r in rows for v in r)
 
@@ -146,7 +158,7 @@ def risk_signals(case: Case, policy: PolicyConfig) -> list[str]:
 
 
 def prepare(con: duckdb.DuckDBPyConnection, case: Case, policy: PolicyConfig) -> Case:
-    case.injection = scan_injection(con, case.event_ids)
+    case.injection = scan_injection(con, case.event_ids, case.start, case.end)
     case.risk_signals = risk_signals(case, policy)
     return case
 
@@ -163,14 +175,15 @@ def build_card(case: Case, ctx: ToolContext, n_events: int) -> str:
     """The first user message: the incident summary and first events, as untrusted data."""
     top = case.top_window
     types = ctx.con.execute(
-        "SELECT event_type, count(*) FROM agent_events WHERE event_id IN (SELECT unnest(?)) "
-        "GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10",
-        [case.event_ids],
+        "SELECT event_type, count(*) FROM agent_events WHERE timestamp BETWEEN ? AND ? "
+        "AND event_id IN (SELECT unnest(?)) GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10",
+        [ctx.start, ctx.end, case.event_ids],
     ).fetchall()
     hosts = ctx.con.execute(
-        "SELECT dst_host, count(*) FROM agent_events WHERE event_id IN (SELECT unnest(?)) "
-        "AND dst_host IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5",
-        [case.event_ids],
+        "SELECT dst_host, count(*) FROM agent_events WHERE timestamp BETWEEN ? AND ? "
+        "AND event_id IN (SELECT unnest(?)) AND dst_host IS NOT NULL "
+        "GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 5",
+        [ctx.start, ctx.end, case.event_ids],
     ).fetchall()
     rows, total = fetch_events(ctx, limit=n_events)
     card = {

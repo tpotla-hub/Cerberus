@@ -300,7 +300,9 @@ def fetch_events(
     ids = ctx.event_ids if event_ids is None else event_ids
     if not ids:
         return [], 0
-    where, params = "event_id IN (SELECT unnest(?))", [ids]
+    # The incident span holds all its events; it lets DuckDB skip Parquet row groups.
+    where = "timestamp BETWEEN ? AND ? AND event_id IN (SELECT unnest(?))"
+    params: list = [ctx.start, ctx.end, ids]
     if event_type:
         where += " AND event_type = ?"
         params.append(event_type)
