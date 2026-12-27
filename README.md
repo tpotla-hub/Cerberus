@@ -57,7 +57,7 @@ flowchart LR
     G --> H[LLM agent<br/>read-only tools, label-free views,<br/>ATT&CK lookup, strict verdict tool]
     H --> I[Policy engine<br/>plain code, confidence 0.9,<br/>risk signals block auto-close]
     I -- needs a person --> J[Analyst queue<br/>approve / override / escalate]
-    I -- benign, every check passes --> K[Auto-close<br/>shadow mode: logged, not applied;<br/>5% audit sample]
+    I -- benign, every check passes --> K["Auto-close<br/>shadow mode: logged, not applied,<br/>5% audit sample"]
     J --> L[(Decision log<br/>append-only)]
     K --> L
     L -. "retune on validation days only:<br/>allowlist pairs, threshold re-sweep" .-> D
