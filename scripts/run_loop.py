@@ -37,11 +37,9 @@ from cerberus.agent.llm import (
     CACHE_READ_FACTOR,
     CACHE_WRITE_FACTOR,
     ApiNotAllowed,
+    CacheOnlyBackend,
     LLMAuthError,
-    LLMError,
     LLMGateway,
-    LLMRequest,
-    LLMResponse,
     make_backend,
 )
 from cerberus.agent.tools import create_agent_views
@@ -62,20 +60,6 @@ NOTE: the simulated analyst answers from the LANL red-team labels. It never miss
 attack and never clears a false positive by mistake, so every number that depends on
 it (allowlist, worked examples, confidence refit) is a BEST CASE, not a real analyst.
 All before/after numbers are on test days 12..29; the retune saw validation days only."""
-
-
-class CacheOnlyBackend:
-    """Answers nothing: with the gateway's disk cache in front, only cached calls succeed."""
-
-    name = "anthropic"
-
-    def __init__(self, model: str) -> None:
-        self.model = model
-        self.misses = 0
-
-    def complete(self, request: LLMRequest) -> LLMResponse:
-        self.misses += 1
-        raise LLMError("cache miss: needs a live call")
 
 
 def historical_case_costs(con: duckdb.DuckDBPyConnection, model: str) -> list[float]:

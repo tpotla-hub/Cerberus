@@ -135,6 +135,26 @@ class MessagesBackend:
         )
 
 
+class CacheOnlyBackend:
+    """For dry runs: answers nothing, so with the gateway's disk cache in front only cached
+    calls succeed and every other call fails as an LLMError ("cache miss"). It records the
+    size of each request it refused, for cost estimates."""
+
+    name = "anthropic"
+
+    def __init__(self, model: str) -> None:
+        self.model = model
+        self.misses = 0
+        self.missed_chars: list[tuple[int, int]] = []  # (request chars, max_tokens)
+
+    def complete(self, request: LLMRequest) -> LLMResponse:
+        self.misses += 1
+        self.missed_chars.append(
+            (len(json.dumps(request.payload(), default=str)), request.max_tokens)
+        )
+        raise LLMError("cache miss: needs a live call")
+
+
 def make_backend(cfg: LLMConfig, env: Mapping[str, str]) -> Backend:
     if cfg.backend == "ollama":
         client = anthropic.Anthropic(
