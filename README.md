@@ -91,6 +91,10 @@ adopted. Auto-close runs in shadow mode.
   was retuned on test days. A threshold tuned on test reaches 95.1% at 31% review
   reduction, and docs/results.md shows it as a labeled reference only.
 - **The LLM layer removes no false positives at the chosen policy.** See above.
+- **Injection can cause false alarms.** Even with every defense on, planted text moved
+  10 of 20 verdicts toward malicious, so an attacker or a noisy log field could raise
+  alerts. All 20 test cases were attack simulations, so the effect on benign incidents
+  wasn't tested.
 - **Small agent samples.** 40 to 80 incidents per comparison, stratified half red-team
   and half other, so rates are per stratum and the intervals are wide.
 - **Labels are coarse.** LANL marks only events that match a red-team row exactly. In
