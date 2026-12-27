@@ -6,6 +6,7 @@ import pytest
 from cerberus.agent.llm import (
     ApiNotAllowed,
     BudgetExceeded,
+    LLMAuthError,
     LLMError,
     LLMRequest,
     LLMResponse,
@@ -153,3 +154,38 @@ def test_messages_backend_caches_system_and_tools_and_sends_no_sampling_params()
     assert sent["tools"] == [{**tool, "strict": True}]
     assert sent["output_config"] == {"effort": "low"}
     assert not {"temperature", "top_p", "top_k"} & set(sent)
+
+
+def _status_error(cls, code: int):
+    req = httpx2.Request("POST", "https://api.example/v1/messages")
+    return cls("rejected", response=httpx2.Response(code, request=req), body=None)
+
+
+@pytest.mark.parametrize(
+    "cls, code",
+    [(anthropic.AuthenticationError, 401), (anthropic.PermissionDeniedError, 403)],
+)
+def test_401_and_403_stop_the_run_instead_of_failing_one_case(cls, code):
+    llm = gateway(FakeBackend([_status_error(cls, code)]))
+    with pytest.raises(LLMAuthError) as exc:
+        llm.complete(REQ, "inc", 1)
+    assert not isinstance(exc.value, LLMError)  # the agent loop must not swallow it
+    assert llm.calls[-1].error.startswith(cls.__name__)
+
+
+def test_other_status_errors_stay_per_case_errors():
+    llm = gateway(FakeBackend([_status_error(anthropic.InternalServerError, 500)]))
+    with pytest.raises(LLMError):
+        llm.complete(REQ, "inc", 1)
+
+
+def test_errored_calls_are_not_cached_so_a_rerun_retries_them(tmp_path):
+    first = FakeBackend([_status_error(anthropic.InternalServerError, 500)])
+    with pytest.raises(LLMError):
+        gateway(first, cache_dir=tmp_path).complete(REQ, "inc", 1)
+    second = FakeBackend([[text("ok")]])
+    resp = gateway(second, cache_dir=tmp_path).complete(REQ, "inc", 1)
+    assert not resp.cache_hit and len(second.requests) == 1
+    third = FakeBackend([[text("never")]])
+    assert gateway(third, cache_dir=tmp_path).complete(REQ, "inc", 1).cache_hit
+    assert third.requests == []

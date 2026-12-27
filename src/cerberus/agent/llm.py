@@ -42,6 +42,15 @@ class LLMError(RuntimeError):
     """The LLM call failed (connection, HTTP error, timeout, or a truncated local prompt)."""
 
 
+class LLMAuthError(RuntimeError):
+    """The API rejected the credentials (401) or the permission (403).
+
+    Deliberately not an LLMError: the agent loop turns LLMError into a per-case
+    ``error`` status and moves on, but a bad key fails every case the same way, so this
+    stops the whole run instead.
+    """
+
+
 class BudgetExceeded(RuntimeError):
     """The next call could push this run's spend over the configured cap."""
 
@@ -322,6 +331,8 @@ class LLMGateway:
                 error=msg,
                 latency_s=time.monotonic() - t0,
             )
+            if isinstance(e, (anthropic.AuthenticationError, anthropic.PermissionDeniedError)):
+                raise LLMAuthError(msg) from e
             raise LLMError(msg) from e
         latency = time.monotonic() - t0
         self.token_scale = max(
