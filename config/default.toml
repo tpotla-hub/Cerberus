@@ -102,3 +102,11 @@ time_summary_factor = 0.6
 agreement_rate = 0.98               # design: auto-close turns on at 98% analyst agreement ...
 agreement_window = 200              # ... over the last 200 would-auto-close decisions
 confidence_grid_min = 0.50          # refit searches thresholds from here to 0.99 in steps of 0.01
+
+[evaluation]                        # milestone 7 (approved 2026-12-27)
+seed = 20261227
+budget_usd = 0.30                   # hard cap for ALL paid evaluation runs together (injection + final check)
+bootstrap = 2000                    # bootstrap resamples for confidence intervals
+n_final_redteam = 20                # fresh LANL test sample for the final Haiku check (triage-v2)
+n_final_other = 20
+n_injection = 20                    # OTRF cases in the prompt-injection test

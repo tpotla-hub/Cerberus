@@ -139,6 +139,15 @@ class FeedbackConfig(BaseModel):
     confidence_grid_min: float = Field(ge=0, lt=1)
 
 
+class EvaluationConfig(BaseModel):
+    seed: int
+    budget_usd: float = Field(gt=0)
+    bootstrap: int = Field(ge=100)
+    n_final_redteam: int = Field(ge=0)
+    n_final_other: int = Field(ge=0)
+    n_injection: int = Field(ge=0)
+
+
 class Settings(BaseModel):
     paths: Paths
     lanl: LanlConfig
@@ -152,6 +161,7 @@ class Settings(BaseModel):
     policy: PolicyConfig
     eval: EvalConfig
     feedback: FeedbackConfig
+    evaluation: EvaluationConfig
 
 
 def load_settings(path: Path = DEFAULT_CONFIG, root: Path = REPO_ROOT) -> Settings:
