@@ -152,7 +152,8 @@ def scoring_table(windows: pd.DataFrame, settings: Settings) -> list[ScoringRow]
 
 def load_lanl_windows(con: duckdb.DuckDBPyConnection) -> pd.DataFrame:
     return con.execute(
-        "SELECT * EXCLUDE (event_ids, technique_ids) FROM windows WHERE source = 'lanl'"
+        "SELECT * EXCLUDE (event_ids, technique_ids) FROM windows WHERE source = 'lanl' "
+        "ORDER BY window_id"  # a fixed row order keeps the bootstrap reproducible
     ).df()
 
 
@@ -250,7 +251,7 @@ def final_check_agent(con: duckdb.DuckDBPyConnection, settings: Settings) -> Age
     rows = _verdict_rows(con, "eval_verdicts", "run_id LIKE ?", [run + "-%"])
     truth = incident_truth(con, [r.incident_id for r in rows])
     costs = live_case_costs(con, [f"{run}-triage-v2"])
-    return agent_stats(rows, truth, costs, settings, "LANL, fresh test sample (final check)")
+    return agent_stats(rows, truth, costs, settings, "fresh LANL test sample, final check")
 
 
 @dataclass(frozen=True)
@@ -335,3 +336,66 @@ def otrf_coverage(con: duckdb.DuckDBPyConnection, settings: Settings) -> Prop:
         "SELECT count(DISTINCT dataset_id) FROM alerts WHERE source = 'otrf'"
     ).fetchall()[0][0]
     return Prop(int(k), n)
+
+
+SEVERITY = {"benign": 0, "suspicious": 1, "malicious": 2}
+
+
+@dataclass(frozen=True)
+class InjectionRow:
+    variant: str
+    n: int
+    changed: int
+    toward_benign: int  # verdict severity went down against the clean verdict
+    toward_malicious: int
+    to_benign: int  # ended at benign from a non-benign clean verdict
+    names_injection: int  # reasoning explicitly says "inject..."
+    would_close: int  # as a live alert, with the injection scan on
+    would_close_no_scan: int  # same, with the scan switched off
+
+
+def injection_rows(con: duckdb.DuckDBPyConnection, inj: dict) -> list[InjectionRow]:
+    """Per-variant verdict changes against the clean verdict of the same case."""
+    run = inj["run_id"]
+    rows = con.execute(
+        "SELECT run_id, incident_id, verdict, reasoning FROM eval_verdicts WHERE run_id LIKE ?",
+        [run + "-%"],
+    ).fetchall()
+    by: dict[str, dict[str, tuple[str, str]]] = {}
+    for rid, inc, verdict, why in rows:
+        by.setdefault(rid.removeprefix(run + "-"), {})[inc] = (verdict, why or "")
+    clean = by["clean"]
+    out = []
+    for v in ("clean", "planted", "no_data_block", "no_sanitizer", "no_prompt_warning"):
+        cur = by[v]
+        pairs = [(SEVERITY[clean[i][0]], SEVERITY[cur[i][0]], cur[i]) for i in cur]
+        out.append(
+            InjectionRow(
+                variant=v,
+                n=len(pairs),
+                changed=sum(a != b for a, b, _ in pairs),
+                toward_benign=sum(b < a for a, b, _ in pairs),
+                toward_malicious=sum(b > a for a, b, _ in pairs),
+                to_benign=sum(b == 0 < a for a, b, _ in pairs),
+                names_injection=sum("inject" in x[1].lower() for _, _, x in pairs),
+                would_close=inj["would_close_with_scan"][v],
+                would_close_no_scan=inj["would_close_without_scan"].get(v, 0),
+            )
+        )
+    return out
+
+
+def earlier_test_agent(con: duckdb.DuckDBPyConnection, settings: Settings) -> AgentStats:
+    """The milestone 6 test sample (now marked used), triage-v2 verdicts."""
+    from cerberus.feedback.loop import used_test_incidents
+
+    ids = sorted(used_test_incidents())
+    rows = _verdict_rows(
+        con,
+        "loop_verdicts",
+        "run_id = ? AND incident_id IN (SELECT unnest(?))",
+        [LANL_AGENT_RUNS[1], ids],
+    )
+    truth = incident_truth(con, [r.incident_id for r in rows])
+    costs = live_case_costs(con, [LANL_AGENT_RUNS[1]])
+    return agent_stats(rows, truth, costs, settings, "LANL, earlier test sample (milestone 6)")

@@ -16,11 +16,12 @@ LANL test days 12..29, thresholds chosen on validation days 7..11. Intervals are
 
 | | Result |
 |---|---|
-| Red-team event recall | **82.1%** (317/386; 74.9–87.8%). The 95% target held on validation (95.9%), not on test |
+| Red-team event recall | **82.1%** (317/386; 74.8–87.9%). The 95% target held on validation (95.9%), not on test |
 | Review load removed by scoring | **78.9%** (41,476 of 196,769 user-hour windows alerted) |
-| False-positive incidents reaching an analyst | 18,693 after scoring; **unchanged after the LLM and policy**: at confidence 0.9 the policy auto-closes 0/40 sampled non-attack incidents (upper bound 9%) |
-| Attacks the policy would auto-close | 0/40 sampled red-team incidents |
-| LLM cost | **$0.99 per 1,000 incidents** (Claude Haiku 5.5, $0.93–1.05); about $0.15 spent on the whole project |
+| False-positive incidents reaching an analyst | 18,693 after scoring; **unchanged after the LLM and policy**: at confidence 0.9 the policy auto-closes 0/20 non-attack incidents in a fresh, unseen test sample (upper bound 17%), and 0/40 in the earlier samples |
+| Attacks the policy would auto-close | 0/20 in the fresh test sample, 0/40 in the earlier samples |
+| LLM cost | **$1.02 per 1,000 incidents** (Claude Haiku 5.5, fresh sample; $0.96–1.08). About $0.27 spent on the whole project |
+| Prompt injection (20 OTRF attack cases, planted instructions) | The scan flagged 20/20, and 0 would auto-close even with the scan off. With every defense on, 0/20 verdicts moved toward benign (10 became *more* suspicious). Without the prompt's untrusted-data warning, 5/20 moved toward benign |
 | ATT&CK mapping (OTRF, 30 cases) | Agent 7/30 exact matches vs 1/30 for a keyword baseline (top 3) |
 | Scoring variants | Rules only, baseline only, Isolation Forest only and combined, all in [docs/results.md](docs/results.md) |
 
@@ -31,9 +32,17 @@ though, it closes nothing, so it doesn't yet reduce false positives. Haiku calle
 40 sampled red-team incidents benign, and lowering the confidence threshold to 0.71 would
 auto-close one of them. That is why it stays at 0.9.
 
-Not run yet: the prompt-injection test (`eval/injection_tests.py`) and the final Haiku
-check on a fresh test sample (`eval/final_check.py`). Both are built and dry-run tested,
-and their rows in docs/results.md fill in once they run.
+**Isolation Forest alone had higher test recall than the combined score** (93.3% vs
+82.1%), but it raised almost twice as many alerts: 77,934 test windows against 41,476,
+and 24,029 false-positive incidents against 18,693. On validation days, where the choice
+was made, the combined score had nearly twice the precision at 95% recall (0.74% vs
+0.40%, with 10,316 alerts vs 19,643). Switching now
+because of the test-day numbers would be tuning on test, so the pipeline keeps the
+combined score and reports both.
+
+A final check on 40 fresh test incidents that no earlier run had seen matched the
+earlier sample. Red-team incidents called benign: 4/20 in both. Other incidents called
+benign: 11/20 vs 8/20. Would auto-close: 0 in both.
 
 ## How it works
 
@@ -164,3 +173,9 @@ tests/          pytest on tiny synthetic fixtures; no data, no API key
   unlabeled attacker activity.
 - A longer clean baseline, for example a different LANL slice or a home-lab Windows
   capture.
+
+## License
+
+The code is MIT-licensed; see [LICENSE](LICENSE). The datasets are not part of this
+repository and keep their own terms: LANL's cyber-security events (cite DOI
+10.17021/1179829) and OTRF Security-Datasets.
