@@ -272,3 +272,31 @@ def test_dry_run_writes_nothing(world):
     )
     tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
     assert not tables & {"loop_verdicts", "verdicts", "decisions"}
+
+
+def test_a_resumed_loop_gets_only_the_budget_left(world):
+    con, _ = world
+    small = FB.model_copy(
+        update=dict(n_val_redteam=1, n_val_other=1, n_test_redteam=1, n_test_other=1)
+    )
+    settings = SETTINGS.model_copy(update={"feedback": small})
+    from cerberus.agent.llm import LLMCall
+    from cerberus.db import ensure_table
+
+    ensure_table(con, LLMCall, "llm_calls", "call_id")
+    con.execute(
+        "INSERT INTO llm_calls (call_id, run_id, incident_id, turn, backend, model, "
+        "prompt_version, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, "
+        "cost_usd, estimated_usd, latency_s, cache_hit, stop_reason, error, created_at) VALUES "
+        "('x', 'loop-old-triage-v2', 'i', 1, 'a', 'm', 'v', 0, 0, 0, 0, 0.10, 0, 0, false, "
+        "NULL, NULL, '2026-12-26')"
+    )
+    assert fl.loop_spent(con) == pytest.approx(0.10)
+    budgets = []
+
+    def make_llm(version, budget):
+        budgets.append(budget)
+        return gateway(FakeBackend([[submit()]]), prompt_version=version, run_id=f"loop-{version}")
+
+    fl.run_loop(con, settings, attack_index(), make_llm, NOW)
+    assert budgets[0] == pytest.approx(FB.budget_usd - 0.10)

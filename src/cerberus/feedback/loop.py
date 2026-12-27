@@ -333,7 +333,8 @@ def run_loop(
         )
 
     # 1-2. Agent + policy before (triage-v2), validation and test samples, one budget.
-    llm_v2 = make_llm(PROMPT_VERSION, fb.budget_usd)
+    budget = max(0.0, fb.budget_usd - loop_spent(con)) if table else fb.budget_usd
+    llm_v2 = make_llm(PROMPT_VERSION, budget)
     val_rows = phase(sample.validation, llm_v2, None, "v2 validation")
     test_before = phase(sample.test, llm_v2, None, "v2 test")
 
@@ -356,7 +357,7 @@ def run_loop(
     )
 
     # 5. Score again, then the agent after (triage-v3) on the same test sample.
-    llm_v3 = make_llm(PROMPT_VERSION_EXAMPLES, max(0.0, fb.budget_usd - llm_v2.spent_usd))
+    llm_v3 = make_llm(PROMPT_VERSION_EXAMPLES, max(0.0, budget - llm_v2.spent_usd))
     test_after = phase(sample.test, llm_v3, rt.examples_text, "v3 test")
 
     raw = windows["anomaly_score"].to_numpy(dtype="float64")
@@ -405,6 +406,21 @@ def run_loop(
         ),
         human=human_check(con, source),
         gateways=[llm_v2, llm_v3],
+    )
+
+
+def loop_spent(con: duckdb.DuckDBPyConnection) -> float:
+    """Dollars already spent by earlier loop runs (live calls logged in ``llm_calls``).
+
+    The loop's cap covers every loop run together, so a resumed run gets only what is left.
+    """
+    tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+    if "llm_calls" not in tables:
+        return 0.0
+    return float(
+        con.execute(
+            "SELECT coalesce(sum(cost_usd), 0) FROM llm_calls WHERE run_id LIKE 'loop-%'"
+        ).fetchall()[0][0]
     )
 
 
