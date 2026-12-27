@@ -21,7 +21,12 @@ from cerberus.agent.llm import BudgetExceeded, LLMError, LLMGateway, LLMRequest
 from cerberus.agent.tools import ToolContext, list_from_string, run_tool, tool_specs
 
 PROMPT_VERSION = "triage-v2"
-# triage-v2 plus a block of worked examples from analyst corrections (feedback loop, M6).
+# triage-v2 is the default prompt everywhere.
+#
+# triage-v3 = triage-v2 plus a block of worked examples from analyst corrections (feedback
+# loop, milestone 6). EXPERIMENT, NOT ADOPTED (Tanmai, 2026-12-27): on 40 test incidents it
+# cleared 5 more benign incidents but also 4 more red-team ones (8/20 attacks called benign
+# vs 4/20), and changed nothing at the 0.9 policy. Kept only so the loop can be rerun.
 # Without examples the prompt is exactly triage-v2, so cached v2 calls still match.
 PROMPT_VERSION_EXAMPLES = "triage-v3"
 
