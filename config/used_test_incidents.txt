@@ -1,0 +1,44 @@
+# LANL test-day incidents already used for a before/after comparison (milestone 6,
+# run loop-20261227T184501: triage-v2 vs triage-v3, 2026-12-27). Treat them as seen:
+# future tuning uses validation days only, and the final check draws a fresh test
+# sample that excludes these IDs (cerberus.feedback.loop.choose_sample does).
+lanl-I02238
+lanl-I04351
+lanl-I04701
+lanl-I07440
+lanl-I07486
+lanl-I07592
+lanl-I07605
+lanl-I07819
+lanl-I08072
+lanl-I08697
+lanl-I08929
+lanl-I09379
+lanl-I09538
+lanl-I09756
+lanl-I09962
+lanl-I10141
+lanl-I10408
+lanl-I10833
+lanl-I12019
+lanl-I12370
+lanl-I12725
+lanl-I13018
+lanl-I13165
+lanl-I13178
+lanl-I14318
+lanl-I14321
+lanl-I18194
+lanl-I18448
+lanl-I18626
+lanl-I19453
+lanl-I19751
+lanl-I20055
+lanl-I20137
+lanl-I20507
+lanl-I20595
+lanl-I20825
+lanl-I21528
+lanl-I21638
+lanl-I22077
+lanl-I22529

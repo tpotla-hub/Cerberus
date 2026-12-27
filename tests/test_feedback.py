@@ -434,3 +434,22 @@ def test_loaders_ignore_incomplete_runs_and_error_rows(world):
     loaded = fl.load_loop_rows(con, "loop-20261227T000000-triage-v2")
     assert [r.incident_id for r in loaded] == [ids["alice_val"]]
     assert fl.base_run_id("loop-20261227T181044-triage-v3") == "loop-20261227T181044"
+
+
+def test_used_test_incidents_are_never_sampled_for_test_again(world, tmp_path):
+    con, ids = world
+    f = tmp_path / "used.txt"
+    f.write_text(f"# comment\n\n{ids['alice_test']}\n{ids['eve_val']}\n", encoding="utf-8")
+    used = fl.used_test_incidents(f)
+    assert used == {ids["alice_test"], ids["eve_val"]}
+    strata = fl.incident_strata(con, "lanl", 11)
+    sizes = {("test", False): 10, ("validation", True): 10}
+    s = fl.choose_sample(strata, {ids["alice_test"]}, sizes, 7, used)
+    assert ids["alice_test"] not in s.test  # excluded even though it was reusable
+    assert ids["eve_val"] in s.validation  # the rule applies to test days only
+    assert fl.used_test_incidents(tmp_path / "missing.txt") == frozenset()
+
+
+def test_the_milestone_6_test_sample_is_recorded_as_used():
+    used = fl.used_test_incidents()
+    assert len(used) == 40 and all(i.startswith("lanl-I") for i in used)

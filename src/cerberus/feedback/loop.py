@@ -29,12 +29,14 @@ from cerberus.agent.cases import load_cases
 from cerberus.agent.llm import LLMGateway
 from cerberus.agent.loop import PROMPT_VERSION, PROMPT_VERSION_EXAMPLES
 from cerberus.agent.triage import VerdictRow, triage
-from cerberus.config import Settings
+from cerberus.config import REPO_ROOT, Settings
 from cerberus.feedback.retune import Retune, load_windows, retune, would_close
 from cerberus.feedback.simulate import day_of, incident_truth, seconds_on, simulate
 from cerberus.queue.store import AnalystDecision
 
 LOOP_TABLE = "loop_verdicts"
+# Test incidents already used for a before/after comparison; never sampled again for test.
+USED_TEST_FILE = REPO_ROOT / "config" / "used_test_incidents.txt"
 BUG_ROWS = ("otrf-I00003",)  # its current human row came from the post-save navigation bug
 
 
@@ -84,18 +86,31 @@ def earlier_verdicts(con: duckdb.DuckDBPyConnection, source: str, model: str) ->
     }
 
 
+def used_test_incidents(path=USED_TEST_FILE) -> frozenset[str]:
+    """IDs listed in config/used_test_incidents.txt (comments and blank lines skipped)."""
+    if not path.exists():
+        return frozenset()
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return frozenset(x.strip() for x in lines if x.strip() and not x.lstrip().startswith("#"))
+
+
 def choose_sample(
     strata: dict[str, tuple[str, bool]],
     reuse: set[str],
     sizes: dict[tuple[str, bool], int],
     seed: int,
+    used_test: frozenset[str] = frozenset(),
 ) -> Sample:
     """Per (split, red-team) stratum: incidents with an earlier verdict first, then a seeded
     random fill from the rest of the pool."""
     picked: dict[str, list[str]] = {"validation": [], "test": []}
     pools = {}
     for (split, red), n in sizes.items():
-        pool = sorted(i for i, s in strata.items() if s == (split, red))
+        pool = sorted(
+            i
+            for i, s in strata.items()
+            if s == (split, red) and not (split == "test" and i in used_test)
+        )
         pools[f"{split}:{'redteam' if red else 'other'}"] = len(pool)
         old = [i for i in pool if i in reuse][:n]
         rest = [i for i in pool if i not in set(old)]
@@ -353,6 +368,7 @@ def run_loop(
     write_decisions: bool = True,
     progress=None,
     strict: bool = True,
+    exclude_used_test: bool = True,
 ) -> LoopResult:
     """Run the whole loop. ``table=None`` and ``write_decisions=False`` write nothing (dry run).
 
@@ -368,7 +384,11 @@ def run_loop(
         raise ValueError("scoring.validation_end_day must be set for the loop")
     strata = incident_strata(con, source, end_day)
     sample = choose_sample(
-        strata, earlier_verdicts(con, source, fb.model), sample_sizes(settings), fb.seed
+        strata,
+        earlier_verdicts(con, source, fb.model),
+        sample_sizes(settings),
+        fb.seed,
+        used_test_incidents() if exclude_used_test else frozenset(),
     )
     truth = {i: strata[i][1] for i in sample.validation + sample.test}
 
