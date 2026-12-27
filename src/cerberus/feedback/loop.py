@@ -295,6 +295,51 @@ class LoopResult:
 
 
 GatewayFactory = Callable[[str, float], LLMGateway]  # (prompt version, budget) -> gateway
+RUNS_TABLE = "loop_runs"  # one row per loop run that finished with every verdict valid
+
+
+class IncompleteRun(RuntimeError):
+    """Some case has no valid verdict, so the loop stops before anything uses the verdicts."""
+
+    def __init__(self, phase: str, rows: list[VerdictRow]) -> None:
+        self.phase = phase
+        self.missing = [(r.incident_id, r.status, r.error) for r in rows]
+        super().__init__(
+            f"{len(rows)} case(s) in {phase} have no valid verdict: "
+            + ", ".join(f"{i} ({st})" for i, st, _ in self.missing)
+        )
+
+
+def require_valid(phase: str, rows: list[VerdictRow]) -> None:
+    bad = [r for r in rows if r.status != "ok"]
+    if bad:
+        raise IncompleteRun(phase, bad)
+
+
+def base_run_id(gateway_run_id: str) -> str:
+    """``loop-20261227T181044-triage-v2`` -> ``loop-20261227T181044``."""
+    return gateway_run_id.split("-triage-")[0]
+
+
+def mark_complete(con: duckdb.DuckDBPyConnection, run_id: str, report: str | None) -> None:
+    con.execute(
+        f"CREATE TABLE IF NOT EXISTS {RUNS_TABLE} "
+        "(run_id VARCHAR PRIMARY KEY, completed_at TIMESTAMP NOT NULL, report VARCHAR)"
+    )
+    con.execute(
+        f"INSERT OR REPLACE INTO {RUNS_TABLE} VALUES (?, now()::TIMESTAMP, ?)", [run_id, report]
+    )
+
+
+def is_complete(con: duckdb.DuckDBPyConnection, run_id: str) -> bool:
+    tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+    if RUNS_TABLE not in tables:
+        return False
+    return bool(
+        con.execute(
+            f"SELECT 1 FROM {RUNS_TABLE} WHERE run_id = ?", [base_run_id(run_id)]
+        ).fetchall()
+    )
 
 
 def run_loop(
@@ -307,8 +352,16 @@ def run_loop(
     table: str | None = LOOP_TABLE,
     write_decisions: bool = True,
     progress=None,
+    strict: bool = True,
 ) -> LoopResult:
-    """Run the whole loop. ``table=None`` and ``write_decisions=False`` write nothing (dry run)."""
+    """Run the whole loop. ``table=None`` and ``write_decisions=False`` write nothing (dry run).
+
+    ``strict`` (every real run): if any case has no valid verdict, raise IncompleteRun
+    before the simulated analyst (triage-v2) or before the report (triage-v3), so nothing
+    downstream is computed from error rows. An LLMAuthError (401/403) from the gateway is
+    not caught here: it stops the run at the first rejected call. Plan mode passes
+    ``strict=False``, because there every uncached case is an expected "needs a live call".
+    """
     fb, sc = settings.feedback, settings.scoring
     end_day = sc.validation_end_day
     if end_day is None:
@@ -337,6 +390,8 @@ def run_loop(
     llm_v2 = make_llm(PROMPT_VERSION, budget)
     val_rows = phase(sample.validation, llm_v2, None, "v2 validation")
     test_before = phase(sample.test, llm_v2, None, "v2 test")
+    if strict:
+        require_valid("triage-v2", val_rows + test_before)
 
     # 3. Simulated analyst on validation only.
     decisions = simulate(con, val_rows, fb, decided_at, write=write_decisions)
@@ -359,6 +414,8 @@ def run_loop(
     # 5. Score again, then the agent after (triage-v3) on the same test sample.
     llm_v3 = make_llm(PROMPT_VERSION_EXAMPLES, max(0.0, budget - llm_v2.spent_usd))
     test_after = phase(sample.test, llm_v3, rt.examples_text, "v3 test")
+    if strict:
+        require_valid("triage-v3", test_after)
 
     raw = windows["anomaly_score"].to_numpy(dtype="float64")
     supp_scores = np.where(windows["window_id"].isin(rt.suppressed), -np.inf, raw)
@@ -427,8 +484,17 @@ def loop_spent(con: duckdb.DuckDBPyConnection) -> float:
 def load_loop_rows(
     con: duckdb.DuckDBPyConnection, run_id: str, incident_ids: list[str] | None = None
 ) -> list[VerdictRow]:
-    """Stored loop verdicts of one gateway run (e.g. ``loop-...-triage-v2``)."""
-    rel = con.execute(f"SELECT * FROM {LOOP_TABLE} WHERE run_id = ? ORDER BY incident_id", [run_id])
+    """Valid stored loop verdicts of one gateway run (e.g. ``loop-...-triage-v2``).
+
+    Only runs marked complete in ``loop_runs`` count, and error rows are left out, so a
+    failed run (such as loop-20261227T181044, every live call a 401) is never used.
+    """
+    if not is_complete(con, run_id):
+        raise ValueError(f"loop run {base_run_id(run_id)} did not complete; rerun run_loop.py")
+    rel = con.execute(
+        f"SELECT * FROM {LOOP_TABLE} WHERE run_id = ? AND status = 'ok' ORDER BY incident_id",
+        [run_id],
+    )
     cols = [d[0] for d in rel.description]
     rows = [VerdictRow(**dict(zip(cols, r, strict=True))) for r in rel.fetchall()]
     return rows if incident_ids is None else [r for r in rows if r.incident_id in set(incident_ids)]
@@ -442,6 +508,9 @@ def validation_ids(
 
 
 def load_simulated(con: duckdb.DuckDBPyConnection, run_id: str) -> list[AnalystDecision]:
+    """Simulated decisions of a completed run only (a failed run's rows are ignored)."""
+    if not is_complete(con, run_id):
+        raise ValueError(f"loop run {base_run_id(run_id)} did not complete; rerun run_loop.py")
     rel = con.execute("SELECT * FROM simulated_decisions WHERE run_id = ?", [run_id])
     cols = [d[0] for d in rel.description]
     return [AnalystDecision(**dict(zip(cols, r, strict=True))) for r in rel.fetchall()]

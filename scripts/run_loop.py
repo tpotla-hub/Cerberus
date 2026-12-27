@@ -10,7 +10,14 @@ as needing live calls, and nothing is written. Run mode uses the model in
 loop, writes verdicts to ``loop_verdicts`` (never the analyst queue) and simulated
 decisions to ``decisions`` (``is_simulated``), and saves a JSON report in ``data/loop/``.
 
-Exit status: 0 ok, 1 missing data, 3 API not allowed.
+A run stops at the first 401/403 from the API (bad key or no permission), and stops
+before the simulated analyst, the retune or the report if any case has no valid verdict.
+Finished calls stay in the disk cache and errored calls are never cached, so a rerun
+replays what succeeded for free and retries only what failed. Only a run that finishes
+is recorded in ``loop_runs``; the other scripts ignore runs that are not.
+
+Exit status: 0 ok, 1 missing data, 3 API not allowed, 4 API rejected the key (401/403),
+5 incomplete: some case has no valid verdict (rerun).
 """
 
 from __future__ import annotations
@@ -30,6 +37,7 @@ from cerberus.agent.llm import (
     CACHE_READ_FACTOR,
     CACHE_WRITE_FACTOR,
     ApiNotAllowed,
+    LLMAuthError,
     LLMError,
     LLMGateway,
     LLMRequest,
@@ -40,7 +48,13 @@ from cerberus.agent.tools import create_agent_views
 from cerberus.config import Settings, load_settings
 from cerberus.db import create_events_view
 from cerberus.features.users import resolve_users
-from cerberus.feedback.loop import LOOP_TABLE, LoopResult, run_loop
+from cerberus.feedback.loop import (
+    LOOP_TABLE,
+    IncompleteRun,
+    LoopResult,
+    mark_complete,
+    run_loop,
+)
 from cerberus.queue.store import ensure_decisions
 
 NOTE = """\
@@ -319,22 +333,46 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
 
-    res = run_loop(
-        con,
-        settings,
-        attack,
-        make_llm,
-        datetime.now(UTC),
-        table=table,
-        write_decisions=write,
-        progress=progress,
-    )
+    try:
+        res = run_loop(
+            con,
+            settings,
+            attack,
+            make_llm,
+            datetime.now(UTC),
+            table=table,
+            write_decisions=write,
+            progress=progress,
+            strict=args.run,
+        )
+    except LLMAuthError as e:
+        print(
+            f"\nSTOPPED: the API rejected the request ({e}).\n"
+            "Check ANTHROPIC_API_KEY in this terminal (Claude Console -> API keys), then rerun. "
+            "No simulated decisions, retune or report were produced; finished calls are cached.",
+            file=sys.stderr,
+        )
+        return 4
+    except IncompleteRun as e:
+        print(
+            f"\nSTOPPED: {e.phase} is incomplete. Cases without a valid verdict:",
+            file=sys.stderr,
+        )
+        for inc, status, err in e.missing:
+            print(f"  {inc:<13} {status:<12} {(err or '')[:100]}", file=sys.stderr)
+        print(
+            "No report was written and the run is not marked complete. Rerun the same command: "
+            "cached calls replay for free and only these cases are retried.",
+            file=sys.stderr,
+        )
+        return 5
     print_report(res, settings, plan=not args.run)
     if args.run:
         out = settings.paths.database.parent / "loop" / f"{run_id}.json"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(json.dumps(to_json(res), indent=2, default=str), encoding="utf-8")
-        print(f"\nReport saved to {out}")
+        mark_complete(con, run_id, str(out))
+        print(f"\nReport saved to {out}; run {run_id} marked complete in loop_runs")
     else:
         estimate(res, historical_case_costs(con, fb.model), settings)
     return 0

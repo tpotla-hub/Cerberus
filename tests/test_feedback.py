@@ -1,10 +1,13 @@
 import re
 from datetime import UTC, datetime
 
+import anthropic
+import httpx2
 import numpy as np
 import pandas as pd
 import pytest
 
+from cerberus.agent.llm import LLMAuthError
 from cerberus.agent.triage import write_verdicts
 from cerberus.config import load_settings
 from cerberus.feedback import loop as fl
@@ -14,6 +17,7 @@ from cerberus.queue import store
 from cerberus.scoring.alerts import build_alerts
 from tests.agent_factories import attack_index
 from tests.fake_llm import FakeBackend, gateway, submit
+from tests.fake_llm import text as text_block
 from tests.feedback_factories import lanl_world
 from tests.queue_factories import verdict
 
@@ -28,9 +32,10 @@ def world():
 
 
 def vrow(inc: str, v: str = "suspicious", conf: float = 0.6, **kw):
-    return verdict(
-        inc, run_id="loop-20261226T000000", source="lanl", verdict=v, confidence=conf, **kw
-    )
+    kw.setdefault("run_id", "loop-20261226T000000")
+    kw.setdefault("verdict", v)
+    kw.setdefault("confidence", conf)
+    return verdict(inc, source="lanl", **kw)
 
 
 # --- simulated analyst -------------------------------------------------------------
@@ -300,3 +305,132 @@ def test_a_resumed_loop_gets_only_the_budget_left(world):
 
     fl.run_loop(con, settings, attack_index(), make_llm, NOW)
     assert budgets[0] == pytest.approx(FB.budget_usd - 0.10)
+
+
+# --- failure handling ---------------------------------------------------------------
+
+SMALL = FB.model_copy(update=dict(n_val_redteam=1, n_val_other=2, n_test_redteam=1, n_test_other=1))
+SMALL_SETTINGS = SETTINGS.model_copy(update={"feedback": SMALL})
+
+
+def _status_error(cls, code):
+    req = httpx2.Request("POST", "https://api.example/v1/messages")
+    return cls("rejected", response=httpx2.Response(code, request=req), body=None)
+
+
+def _factory(per_version, backends=None, **kw):
+    def make_llm(version, budget):
+        b = FakeBackend(per_version[version])
+        if backends is not None:
+            backends.append(b)
+        return gateway(b, prompt_version=version, run_id=f"loop-t-{version}", **kw)
+
+    return make_llm
+
+
+def _sim_count(con):
+    tables = {r[0] for r in con.execute("SHOW TABLES").fetchall()}
+    if "decisions" not in tables:
+        return 0
+    return con.execute("SELECT count(*) FROM decisions WHERE is_simulated").fetchall()[0][0]
+
+
+@pytest.mark.parametrize("code", [401, 403])
+def test_auth_errors_abort_the_whole_run_before_any_decision(world, code):
+    con, _ = world
+    cls = anthropic.AuthenticationError if code == 401 else anthropic.PermissionDeniedError
+    backends = []
+    make_llm = _factory(
+        {"triage-v2": [_status_error(cls, code)], "triage-v3": [[submit()]]}, backends
+    )
+    with pytest.raises(LLMAuthError):
+        fl.run_loop(con, SMALL_SETTINGS, attack_index(), make_llm, NOW)
+    assert len(backends) == 1 and len(backends[0].requests) == 1  # stopped at the first call
+    assert _sim_count(con) == 0
+    assert not fl.is_complete(con, "loop-t")
+
+
+def test_missing_v2_verdicts_stop_before_the_simulated_analyst(world):
+    con, _ = world
+    make_llm = _factory({"triage-v2": [[text_block("no verdict here")]], "triage-v3": [[submit()]]})
+    with pytest.raises(fl.IncompleteRun) as exc:
+        fl.run_loop(con, SMALL_SETTINGS, attack_index(), make_llm, NOW)
+    assert exc.value.phase == "triage-v2" and len(exc.value.missing) == 5
+    assert {st for _, st, _ in exc.value.missing} == {"invalid"}
+    assert _sim_count(con) == 0
+
+
+def test_missing_v3_verdicts_stop_before_the_report(world):
+    con, _ = world
+    make_llm = _factory({"triage-v2": [[submit()]], "triage-v3": [[text_block("nothing")]]})
+    with pytest.raises(fl.IncompleteRun) as exc:
+        fl.run_loop(con, SMALL_SETTINGS, attack_index(), make_llm, NOW)
+    assert exc.value.phase == "triage-v3" and len(exc.value.missing) == 2
+    # The v2 decisions exist but belong to a run never marked complete: nothing reads them.
+    assert _sim_count(con) == 3
+    with pytest.raises(ValueError, match="did not complete"):
+        fl.load_simulated(con, "loop-t-triage-v2")
+
+
+def test_plan_mode_is_not_strict(world):
+    con, _ = world
+    make_llm = _factory({"triage-v2": [[text_block("x")]], "triage-v3": [[text_block("x")]]})
+    res = fl.run_loop(
+        con,
+        SMALL_SETTINGS,
+        attack_index(),
+        make_llm,
+        NOW,
+        table=None,
+        write_decisions=False,
+        strict=False,
+    )
+    assert all(r.status == "invalid" for r in res.test_after)
+
+
+def test_a_rerun_retries_only_the_cases_that_failed(world, tmp_path):
+    con, _ = world
+    fail_first = [_status_error(anthropic.InternalServerError, 500), [submit()]]
+    with pytest.raises(fl.IncompleteRun) as exc:
+        fl.run_loop(
+            con,
+            SMALL_SETTINGS,
+            attack_index(),
+            _factory({"triage-v2": fail_first, "triage-v3": [[submit()]]}, cache_dir=tmp_path),
+            NOW,
+        )
+    assert [st for _, st, _ in exc.value.missing] == ["error"]
+    backends = []
+    res = fl.run_loop(
+        con,
+        SMALL_SETTINGS,
+        attack_index(),
+        _factory(
+            {"triage-v2": [[submit()]], "triage-v3": [[submit()]]}, backends, cache_dir=tmp_path
+        ),
+        NOW,
+    )
+    assert len(backends[0].requests) == 1  # only the errored case went out again
+    assert all(r.status == "ok" for r in res.val_rows + res.test_before + res.test_after)
+
+
+def test_loaders_ignore_incomplete_runs_and_error_rows(world):
+    con, ids = world
+    rows = [
+        vrow(ids["alice_val"], run_id="loop-20261227T000000-triage-v2"),
+        vrow(
+            ids["bob_val"],
+            run_id="loop-20261227T000000-triage-v2",
+            status="error",
+            verdict=None,
+            confidence=None,
+            error="AuthenticationError: 401",
+        ),
+    ]
+    write_verdicts(con, rows, fl.LOOP_TABLE)
+    with pytest.raises(ValueError, match="loop-20261227T000000 did not complete"):
+        fl.load_loop_rows(con, "loop-20261227T000000-triage-v2")
+    fl.mark_complete(con, "loop-20261227T000000", None)
+    loaded = fl.load_loop_rows(con, "loop-20261227T000000-triage-v2")
+    assert [r.incident_id for r in loaded] == [ids["alice_val"]]
+    assert fl.base_run_id("loop-20261227T181044-triage-v3") == "loop-20261227T181044"
